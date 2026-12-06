@@ -27,6 +27,9 @@ int main()
 	CHECK(SM_FontSupportsText(dc, classic, ascii, (int)(sizeof(ascii) / sizeof(ascii[0])) - 1));
 	CHECK(SM_SelectFontForText(dc, classic, fallbacks, ascii,
 		(int)(sizeof(ascii) / sizeof(ascii[0])) - 1) == classic);
+	// Pure printable ASCII fast-path returns classicFont even without querying a DC.
+	CHECK(SM_SelectFontForText(NULL, classic, fallbacks, ascii,
+		(int)(sizeof(ascii) / sizeof(ascii[0])) - 1) == classic);
 
 	// Include Han, Cyrillic, and Greek in one filesystem-style name. Small
 	// Fonts with ANSI_CHARSET lacks these glyphs on the affected Windows host,

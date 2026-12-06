@@ -40,6 +40,7 @@ struct CCurrentSettings {
 	int infotip_delay;		// Tip delay, in milliseconds
 
 	char lang[4];			// Language, by two-letter code
+	int ui_scale;			// UI scale percentage: 0=Auto, 100/125/150/175
 
 	void Reset(void);		// Reset to default values
 	void Load(void);		// Retrieve current settings from Registry

@@ -61,6 +61,14 @@ void CSettingsDialog::OnOK(void)
 	if (save_pos != NULL)
 		theApp.m_settings.save_pos = save_pos->GetCheck();
 
+	CComboBox *ui_scale = (CComboBox *)GetDlgItem(IDC_UI_SCALE);
+	if (ui_scale != NULL) {
+		static const int kUiScaleValues[] = { 0, 110, 125, 150, 175 };
+		int sel = ui_scale->GetCurSel();
+		if (sel >= 0 && sel < 5)
+			theApp.m_settings.ui_scale = kUiScaleValues[sel];
+	}
+
 	CButton *show_tips = (CButton *)GetDlgItem(IDC_SHOW_NAME_TIPS);
 	if (show_tips != NULL)
 		theApp.m_settings.show_name_tips = show_tips->GetCheck();
@@ -173,6 +181,8 @@ void CSettingsDialog::UpdateDialogForNewLanguage(void)
 	if (file_color != NULL) file_color->ResetContent();
 	CComboBox *folder_color = (CComboBox *)GetDlgItem(IDC_FOLDER_COLOR);
 	if (folder_color != NULL) folder_color->ResetContent();
+	CComboBox *ui_scale = (CComboBox *)GetDlgItem(IDC_UI_SCALE);
+	if (ui_scale != NULL) ui_scale->ResetContent();
 
 	int i;
 
@@ -208,6 +218,7 @@ void CSettingsDialog::UpdateDialogForNewLanguage(void)
 	SetDlgItemText(IDC_DISABLE_DELETE, CurLang->disabledelete);
 	SetDlgItemText(IDC_ANIMATED, CurLang->animatedzoom);
 	SetDlgItemText(IDC_SAVE_POS, CurLang->savepos);
+	SetDlgItemText(IDC_STATIC_UI_SCALE, CurLang->ui_scale_label);
 
 	if (lang != NULL) {
 		for (i = 0; Langs[i].name != NULL; i++) {
@@ -232,6 +243,16 @@ void CSettingsDialog::UpdateDialogForNewLanguage(void)
 		for (i = 0; i < 12; i++)
 			folder_color->AddString(CurLang->colornames[i]);
 		folder_color->SetCurSel(theApp.m_settings.folder_color);
+	}
+	if (ui_scale != NULL) {
+		static const int kUiScaleValues[] = { 0, 110, 125, 150, 175 };
+		int effectiveScale = (theApp.m_settings.ui_scale == 100) ? 0 : theApp.m_settings.ui_scale;
+		int sel = 0;
+		for (i = 0; i < 5; i++) {
+			ui_scale->AddString(CurLang->ui_scale_names[i]);
+			if (effectiveScale == kUiScaleValues[i]) sel = i;
+		}
+		ui_scale->SetCurSel(sel);
 	}
 	CButton *auto_rescan = (CButton *)GetDlgItem(IDC_AUTO_RESCAN);
 	if (auto_rescan != NULL)

@@ -32,6 +32,8 @@ public:
 
 	BOOL AddFileWithArena(CStringArena &arena, const wchar_t *name, ui32 namelen, ui64 size, ui64 actual_size, ui64 time);
 	BOOL AddFolderWithArena(CStringArena &arena, const wchar_t *name, ui32 namelen, CFolder *folder, ui64 time);
+	BOOL AddPreAllocatedFile(wchar_t *arenaName, ui64 size, ui64 actual_size, ui64 time);
+	BOOL AddPreAllocatedFolder(wchar_t *arenaName, CFolder *folder, ui64 time);
 	void Finalize(void);
 	void DelFile(unsigned int index);
 	void RenameFile(unsigned int index, const wchar_t *name);

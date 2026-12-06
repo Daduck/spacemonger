@@ -8,6 +8,8 @@
 #include "PathUtil.h"
 #include "Lang.h"
 #include "UnicodeFontFallback.h"
+#include "DpiUtil.h"
+#include <algorithm>
 
 IMPLEMENT_DYNCREATE(CFolderView, CFreeView)
 
@@ -90,10 +92,16 @@ CFolderView::CFolderView()
 	showfreespace = 1;
 	lastcur = NULL;
 	m_nameTipFontChoice = NULL;
+	m_dpi = 96;
+	m_metrics = TreemapEngine::GetMetrics(96);
+	m_backOldBitmap = NULL;
+	m_backWidth = 0;
+	m_backHeight = 0;
 }
 
 CFolderView::~CFolderView()
 {
+	ReleaseBackBuffer();
 	m_layoutNodes.clear();
 	for (size_t i = 0; i < m_unicodeFonts.size(); ++i)
 		if (m_unicodeFonts[i] != NULL) ::DeleteObject(m_unicodeFonts[i]);
@@ -114,44 +122,69 @@ BEGIN_MESSAGE_MAP(CFolderView, CFreeView)
 	ON_UPDATE_COMMAND_UI_RANGE(100, 41000, OnIgnoreUpdate)
 END_MESSAGE_MAP()
 
-static UINT GetWindowDpi(HWND hwnd)
+void CFolderView::ReleaseBackBuffer(void)
 {
-	typedef UINT (WINAPI *GetDpiForWindowProc)(HWND);
-	HMODULE hUser32 = GetModuleHandleA("user32.dll");
-	if (hUser32 != NULL) {
-		GetDpiForWindowProc pGetDpiForWindow = (GetDpiForWindowProc)GetProcAddress(hUser32, "GetDpiForWindow");
-		if (pGetDpiForWindow != NULL && hwnd != NULL) {
-			UINT dpi = pGetDpiForWindow(hwnd);
-			if (dpi != 0) return dpi;
+	if (m_backDC.m_hDC != NULL) {
+		if (m_backOldBitmap != NULL) {
+			::SelectObject(m_backDC.m_hDC, m_backOldBitmap);
+			m_backOldBitmap = NULL;
 		}
+		m_backBitmap.DeleteObject();
+		m_backDC.DeleteDC();
 	}
-	HDC hdc = ::GetDC(hwnd);
-	UINT dpi = 96;
-	if (hdc != NULL) {
-		dpi = ::GetDeviceCaps(hdc, LOGPIXELSY);
-		::ReleaseDC(hwnd, hdc);
-	}
-	return (dpi != 0) ? dpi : 96;
+	m_backWidth = 0;
+	m_backHeight = 0;
 }
 
 void CFolderView::RecreateFonts(void)
 {
+	UINT monitorDpi = SM_GetWindowDpi(m_hWnd);
+	m_dpi = SM_ComputeEffectiveDpi(monitorDpi, theApp.m_settings.ui_scale);
+	m_metrics = TreemapEngine::GetMetrics((int)m_dpi);
+
 	if (minifont.m_hObject != NULL) minifont.DeleteObject();
 	for (size_t i = 0; i < m_unicodeFonts.size(); ++i)
 		if (m_unicodeFonts[i] != NULL) ::DeleteObject(m_unicodeFonts[i]);
 	m_unicodeFonts.clear();
 
-	minifont.CreateFont(-9, 0, 0, 0, FW_NORMAL, 0, 0, 0, ANSI_CHARSET,
-		OUT_RASTER_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
-		VARIABLE_PITCH|FF_SWISS, L"Small Fonts");
+	const int fontHeight = -SM_ScaleForDpi(9, m_dpi);
+	if (m_dpi <= 108) {
+		minifont.CreateFont(fontHeight, 0, 0, 0, FW_NORMAL, 0, 0, 0, ANSI_CHARSET,
+			OUT_RASTER_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
+			VARIABLE_PITCH | FF_SWISS, L"Small Fonts");
+	} else {
+		minifont.CreateFont(fontHeight, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET,
+			OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+			DEFAULT_PITCH | FF_SWISS, L"Tahoma");
+	}
 
-	// Keep the classic bitmap face as the first choice. Check Unicode-capable
-	// system families against each name before using them as a fallback.
-	m_unicodeFonts = SM_CreateUnicodeFallbackFonts(-9);
+	// Keep the classic bitmap face at 96 DPI and crisp Tahoma above 96 DPI as the
+	// first choice. Check Unicode-capable system families when needed.
+	m_unicodeFonts = SM_CreateUnicodeFallbackFonts(fontHeight);
 
 	if (::IsWindow(m_nametipwnd.m_hWnd)) {
 		m_nameTipFontChoice = NULL;
+		m_nametipwnd.SetVPadding(0);
+		m_nametipwnd.SetHPadding(SM_ScaleMin1(1, m_dpi));
 		SetNameTipFont((HFONT)minifont.GetSafeHandle());
+	}
+	if (::IsWindow(m_infotipwnd.m_hWnd)) {
+		HFONT infoFont = SM_CreateUiFontForDpi(m_dpi, 9);
+		if (infoFont != NULL) {
+			::SendMessageW(m_infotipwnd.m_hWnd, WM_SETFONT, (WPARAM)infoFont, FALSE);
+		}
+	}
+}
+
+void CFolderView::OnDpiChanged(UINT newDpi)
+{
+	UINT monitorDpi = (newDpi != 0) ? newDpi : SM_GetWindowDpi(m_hWnd);
+	m_dpi = SM_ComputeEffectiveDpi(monitorDpi, theApp.m_settings.ui_scale);
+	RecreateFonts();
+	ReleaseBackBuffer();
+	OnSize(0, m_width, m_height);
+	if (::IsWindow(m_hWnd)) {
+		InvalidateRect(NULL, FALSE);
 	}
 }
 
@@ -170,8 +203,7 @@ void CFolderView::SetNameTipFont(HFONT font)
 BOOL CFolderView::OnWndMsg(UINT message, WPARAM wParam, LPARAM lParam, LRESULT *pResult)
 {
 	if (message == 0x02E0 /* WM_DPICHANGED */) {
-		RecreateFonts();
-		Invalidate();
+		OnDpiChanged(HIWORD(wParam));
 		if (pResult != NULL) *pResult = 0;
 		return TRUE;
 	}
@@ -228,7 +260,7 @@ int CFolderView::OnCreate(LPCREATESTRUCT lpCreateStruct)
 	m_nametipwnd.SetAutoShow(1);
 	m_nametipwnd.SetShowDelay(theApp.m_settings.nametip_delay);
 	m_nametipwnd.SetVPadding(0);
-	m_nametipwnd.SetHPadding(1);
+	m_nametipwnd.SetHPadding(SM_ScaleMin1(1, m_dpi));
 	m_nametipwnd.EnableWindow(0);
 
 	return 0;
@@ -236,6 +268,7 @@ int CFolderView::OnCreate(LPCREATESTRUCT lpCreateStruct)
 
 void CFolderView::OnDestroy() 
 {
+	ReleaseBackBuffer();
 	m_palette.DeleteObject();
 	black.DeleteObject();
 	white.DeleteObject();
@@ -249,7 +282,7 @@ void CFolderView::OnDestroy()
 
 const TreemapNode *CFolderView::GetDisplayFolderFromPoint(const CPoint &point)
 {
-	return TreemapEngine::HitTestItem(m_layoutNodes, point.x, point.y);
+	return TreemapEngine::HitTestItem(m_layoutNodes, point.x, point.y, (int)m_dpi);
 }
 
 const TreemapNode *CFolderView::GetContainerDisplayFolderFromPoint(const CPoint &point)
@@ -443,7 +476,7 @@ void CFolderView::SetupNameTip(const TreemapNode *cur)
 	int len = (int)wcslen(cur->name);
 	HFONT nameFont = SM_SelectFontForText(pDC->GetSafeHdc(),
 		(HFONT)minifont.GetSafeHandle(), m_unicodeFonts, cur->name, len);
-	pDC->SelectObject(nameFont);
+	HGDIOBJ oldFont = ::SelectObject(pDC->GetSafeHdc(), nameFont);
 	SetNameTipFont(nameFont);
 	pDC->SetBkMode(TRANSPARENT);
 	pDC->SetTextAlign(TA_LEFT | TA_TOP | TA_NOUPDATECP);
@@ -452,20 +485,22 @@ void CFolderView::SetupNameTip(const TreemapNode *cur)
 	int tx, ty, failed = 0;
 	CSize size;
 	::GetTextExtentPoint32W(pDC->GetSafeHdc(), cur->name, len, &size);
+	::SelectObject(pDC->GetSafeHdc(), oldFont);
+
 	int x = cur->x, y = cur->y, w = cur->w + 1, h = cur->h + 1;
-	if (size.cx > w - 2) tx = x + 2;
-	else if (cur->flags & 1) tx = x + 2, failed++;
+	if (size.cx > w - m_metrics.textPadX) tx = x + m_metrics.textPadX;
+	else if (cur->flags & 1) tx = x + m_metrics.textPadX, failed++;
 	else tx = x + (w - size.cx) / 2, failed++;
-	if (size.cy > h - 2) ty = y + 1;
-	else if (cur->flags & 1) ty = y + 1, failed++;
+	if (size.cy > h - m_metrics.textPadX) ty = y + m_metrics.textPadY;
+	else if (cur->flags & 1) ty = y + m_metrics.textPadY, failed++;
 	else ty = y + (h - size.cy) / 2, failed++;
 	if (failed == 2) {
 		ReleaseDC(pDC);
 		return;
 	}
 
-	if (!(cur->flags & 1) && h >= 36 && w >= 48)
-		ty -= 12;
+	if (!(cur->flags & 1) && h >= m_metrics.detailMinH && w >= m_metrics.detailMinW)
+		ty -= m_metrics.lineHeight;
 
 	if (selected == cur) {
 		m_nametipwnd.SetBgColor(RGB(0,0,0));
@@ -481,7 +516,7 @@ void CFolderView::SetupNameTip(const TreemapNode *cur)
 	}
 	::SetWindowTextW(m_nametipwnd.m_hWnd, cur->name);
 	m_nametipwnd.AutoSize();
-	m_nametipwnd.MoveWindow(this, tx-2, ty-1);
+	m_nametipwnd.MoveWindow(this, tx - m_metrics.textPadX, ty - m_metrics.textPadY);
 	m_nametipwnd.PushOnScreen();
 
 	ReleaseDC(pDC);
@@ -683,6 +718,48 @@ std::wstring CFolderView::BuildItemPathW(const TreemapNode *folder)
 	return PathUtil::BuildWidePath(tree == NULL ? L"" : tree->m_path, relativePath, leafName);
 }
 
+static inline COLORREF StripPaletteFlag(COLORREF c)
+{
+	return c & 0x00FFFFFF;
+}
+
+static inline void FillColorRect(HDC hdc, HBRUSH dcBrush, COLORREF col, int x, int y, int w, int h)
+{
+	if (w <= 0 || h <= 0) return;
+	RECT rc = { x, y, x + w, y + h };
+	::SetDCBrushColor(hdc, StripPaletteFlag(col));
+	::FillRect(hdc, &rc, dcBrush);
+}
+
+static inline void FrameColorRect(HDC hdc, HBRUSH dcBrush, COLORREF col, int x, int y, int w, int h, int t)
+{
+	if (w <= 0 || h <= 0 || t <= 0) return;
+	if (t * 2 >= w || t * 2 >= h) {
+		FillColorRect(hdc, dcBrush, col, x, y, w, h);
+		return;
+	}
+	::SetDCBrushColor(hdc, StripPaletteFlag(col));
+	RECT r;
+	r = { x, y, x + w, y + t };               ::FillRect(hdc, &r, dcBrush);
+	r = { x, y + h - t, x + w, y + h };       ::FillRect(hdc, &r, dcBrush);
+	r = { x, y + t, x + t, y + h - t };       ::FillRect(hdc, &r, dcBrush);
+	r = { x + w - t, y + t, x + w, y + h - t }; ::FillRect(hdc, &r, dcBrush);
+}
+
+static inline void DualBoxColorRect(HDC hdc, HBRUSH dcBrush, COLORREF tl, COLORREF br, int x, int y, int w, int h, int t)
+{
+	if (w <= 0 || h <= 0 || t <= 0) return;
+	int tx = (std::min)(t, w);
+	int ty = (std::min)(t, h);
+	RECT r;
+	::SetDCBrushColor(hdc, StripPaletteFlag(tl));
+	r = { x, y, x + w, y + ty };        ::FillRect(hdc, &r, dcBrush);
+	r = { x, y, x + tx, y + h };        ::FillRect(hdc, &r, dcBrush);
+	::SetDCBrushColor(hdc, StripPaletteFlag(br));
+	r = { x, y + h - ty, x + w, y + h }; ::FillRect(hdc, &r, dcBrush);
+	r = { x + w - tx, y, x + w, y + h }; ::FillRect(hdc, &r, dcBrush);
+}
+
 void CFolderView::OnDraw(CDC *pDC)
 {
 	pDC->SelectObject(&minifont);
@@ -691,8 +768,8 @@ void CFolderView::OnDraw(CDC *pDC)
 	pDC->SelectPalette(&m_palette, 0);
 	pDC->RealizePalette();
 
-	DrawBox(pDC->m_hDC, ColorFlat, 0, 0, m_width, m_height);
-	FillBox(pDC->m_hDC, ColorFlat, 1, 1, m_width-2, m_height-2);
+	HBRUSH dcBrush = (HBRUSH)::GetStockObject(DC_BRUSH);
+	FillColorRect(pDC->m_hDC, dcBrush, ::GetSysColor(COLOR_3DFACE), 0, 0, m_width, m_height);
 
 	for (const auto &cur : m_layoutNodes) {
 		MinimalDrawDisplayFolder(pDC, &cur, selected == &cur);
@@ -701,21 +778,25 @@ void CFolderView::OnDraw(CDC *pDC)
 
 void CFolderView::MinimalDrawDisplayFolder(CDC *pDC, const TreemapNode *cur, BOOL sel)
 {
-	int x, y, w, h;
+	HDC hdc = pDC->GetSafeHdc();
+	HBRUSH dcBrush = (HBRUSH)::GetStockObject(DC_BRUSH);
+	const COLORREF flatBg = ::GetSysColor(COLOR_3DFACE);
+	const int t = m_metrics.frameThickness;
+	const int b = m_metrics.border;
+	const int hh = m_metrics.headerHeight;
 
-	x = cur->x, y = cur->y, w = cur->w + 1, h = cur->h + 1;
+	int x = cur->x, y = cur->y, w = cur->w + 1, h = cur->h + 1;
 
 	if (cur->depth != -1)
-		DrawBox(pDC->m_hDC, black, x, y, w, h);
+		FrameColorRect(hdc, dcBrush, RGB(0, 0, 0), x, y, w, h, t);
 
-	if (w > 2 && h > 2) {
+	if (w > 2 * t && h > 2 * t) {
 		COLORREF color, bright, dark;
-		CBrush brush, bbrush, dbrush;
 		int colortype = (cur->flags & 1) ? theApp.m_settings.folder_color
 			: theApp.m_settings.file_color;
 
 		if (sel && !(cur->flags & 2))
-			color = bright = dark = RGB(0,0,0);
+			color = bright = dark = RGB(0, 0, 0);
 		else if (cur->depth != -1) {
 			if (colortype == 0) {
 				color = BoxColors[cur->depth & 7];
@@ -723,54 +804,55 @@ void CFolderView::MinimalDrawDisplayFolder(CDC *pDC, const TreemapNode *cur, BOO
 				dark = BoxColors[(cur->depth & 7) + 16];
 			}
 			else if (colortype == 1) {
-				color = GetSysColor(COLOR_3DFACE);
-				bright = GetSysColor(COLOR_3DHILIGHT);
-				dark = GetSysColor(COLOR_3DSHADOW);
+				color = ::GetSysColor(COLOR_3DFACE);
+				bright = ::GetSysColor(COLOR_3DHILIGHT);
+				dark = ::GetSysColor(COLOR_3DSHADOW);
 			}
 			else {
-				color = FixedColors[colortype-2];
-				bright = FixedColors[colortype-2 + 10];
-				dark = FixedColors[colortype-2 + 20];
+				color = FixedColors[colortype - 2];
+				bright = FixedColors[colortype - 2 + 10];
+				dark = FixedColors[colortype - 2 + 20];
 			}
 			if (theApp.m_settings.rollover_box) {
-				if (cur->flags & 4) dark = color, color = bright, bright = RGB(255,255,255);
+				if (cur->flags & 4) dark = color, color = bright, bright = RGB(255, 255, 255);
 				else bright = color, color = dark;
 			}
 		}
-		else color = bright = dark = GetSysColor(COLOR_3DFACE);
+		else color = bright = dark = flatBg;
 
-		brush.CreateSolidBrush(color);
-		bbrush.CreateSolidBrush(bright);
-		dbrush.CreateSolidBrush(dark);
-
-		DrawDualBox(pDC->m_hDC, bbrush, dbrush, x + 1, y + 1, w - 2, h - 2);
+		DualBoxColorRect(hdc, dcBrush, bright, dark, x + t, y + t, w - 2 * t, h - 2 * t, t);
 		if (cur->flags & 1) {
-			DrawBox(pDC->m_hDC, brush, x + 2, y + 2, w - 4, h - 4);
-			FillBox(pDC->m_hDC, brush, x + 3, y + 3, w - 6, 9);
-			if (h > 15 && w > 6) {
-				FillBox(pDC->m_hDC, ColorFlat, x + 3, y + 12, w - 6, h - 15);
+			const int innerT = (std::max)(t, b - 2 * t);
+			FrameColorRect(hdc, dcBrush, color, x + 2 * t, y + 2 * t, w - 4 * t, h - 4 * t, innerT);
+			FillColorRect(hdc, dcBrush, color, x + b, y + b, w - 2 * b, hh - b);
+			if (h > hh + b && w > 2 * b) {
+				FillColorRect(hdc, dcBrush, flatBg, x + b, y + hh, w - 2 * b, h - hh - b);
 			}
 		}
-		else FillBox(pDC->m_hDC, brush, x + 2, y + 2, w - 4, h - 4);
+		else {
+			FillColorRect(hdc, dcBrush, color, x + 2 * t, y + 2 * t, w - 4 * t, h - 4 * t);
+		}
 	}
 
 	if (cur->name != NULL) {
-		CRgn rgn;
-		rgn.CreateRectRgn(x, y, x + w, y + h);
-		pDC->SelectClipRgn(&rgn);
+		const RECT clipRect = { x, y, x + w, y + h };
+		const int padX = m_metrics.textPadX;
+		const int padY = m_metrics.textPadY;
+		const int lh = m_metrics.lineHeight;
 
 		int len = (int)wcslen(cur->name);
 		CSize size;
 		int tx, ty;
 
-		HFONT nameFont = SM_SelectFontForText(pDC->GetSafeHdc(),
+		HFONT nameFont = SM_SelectFontForText(hdc,
 			(HFONT)minifont.GetSafeHandle(), m_unicodeFonts, cur->name, len);
-		HGDIOBJ oldNameFont = ::SelectObject(pDC->GetSafeHdc(), nameFont);
-		::GetTextExtentPoint32W(pDC->GetSafeHdc(), cur->name, len, &size);
-		::SelectObject(pDC->GetSafeHdc(), oldNameFont);
-		if (size.cx > w - 2 || (cur->flags & 1)) tx = x + 2;
+		HGDIOBJ oldNameFont = ::SelectObject(hdc, nameFont);
+		::GetTextExtentPoint32W(hdc, cur->name, len, &size);
+		::SelectObject(hdc, oldNameFont);
+
+		if (size.cx > w - padX || (cur->flags & 1)) tx = x + padX;
 		else tx = x + (w - size.cx) / 2;
-		if (size.cy > h - 2 || (cur->flags & 1)) ty = y + 1;
+		if (size.cy > h - padX || (cur->flags & 1)) ty = y + padY;
 		else ty = y + (h - size.cy) / 2;
 
 		if ((cur->flags & TREEMAP_FLAG_SPECIAL) && !(cur->flags & TREEMAP_FLAG_UNAVAILABLE)) {
@@ -783,71 +865,70 @@ void CFolderView::MinimalDrawDisplayFolder(CDC *pDC, const TreemapNode *cur, BOO
 				if (ts <= 1) ts = 1;
 				si32 freepercent = (si32)(ft->freespace * (ui64)1000 / ts);
 				string.Format(CurLang->freespace_format, freepercent / 10, freepercent % 10);
-				size = pDC->GetTextExtent(string);
-				if (size.cx > w-2) tx = x + 2;
+				::GetTextExtentPoint32W(hdc, string.GetString(), string.GetLength(), &size);
+				if (size.cx > w - padX) tx = x + padX;
 				else tx = x + (w - size.cx) / 2;
-				pDC->TextOut(tx, ty-18, string);
+				::ExtTextOutW(hdc, tx, ty - (lh * 3) / 2, ETO_CLIPPED, &clipRect, string.GetString(), (UINT)string.GetLength(), NULL);
 
 				string = GetSizeString(ft->freespace, ft->totalspace, 0) + L" " + CurLang->free;
-				pDC->TextOut(tx, ty-6, string);
-				
+				::ExtTextOutW(hdc, tx, ty - lh / 2, ETO_CLIPPED, &clipRect, string.GetString(), (UINT)string.GetLength(), NULL);
+
 				string.Format(L"%s  %u", CurLang->files_total, ft->numfiles);
-				pDC->TextOut(tx, ty+6, string);
-				
+				::ExtTextOutW(hdc, tx, ty + lh / 2, ETO_CLIPPED, &clipRect, string.GetString(), (UINT)string.GetLength(), NULL);
+
 				string.Format(L"%s  %u", CurLang->folders_total, ft->numfolders);
-				pDC->TextOut(tx, ty+15, string);
+				::ExtTextOutW(hdc, tx, ty + (lh * 3) / 2, ETO_CLIPPED, &clipRect, string.GetString(), (UINT)string.GetLength(), NULL);
 			}
 		}
 		else {
-			if (sel) pDC->SetTextColor(RGB(0xFF,0xFF,0xFF));
+			if (sel) ::SetTextColor(hdc, RGB(0xFF, 0xFF, 0xFF));
 			if (cur->flags & TREEMAP_FLAG_UNAVAILABLE) {
 				// The block is an estimate, so show its label and size without
 				// treating it as a real file path.
 				const wchar_t *label = cur->name + 1;
 				int labelLen = (int)wcslen(label);
 				CSize labelSize;
-				HFONT labelFont = SM_SelectFontForText(pDC->GetSafeHdc(),
+				HFONT labelFont = SM_SelectFontForText(hdc,
 					(HFONT)minifont.GetSafeHandle(), m_unicodeFonts, label, labelLen);
-				HGDIOBJ oldLabelFont = ::SelectObject(pDC->GetSafeHdc(), labelFont);
-				::GetTextExtentPoint32W(pDC->GetSafeHdc(), label, labelLen, &labelSize);
-				int labelX = labelSize.cx > w - 2 ? x + 2 : x + (w - labelSize.cx) / 2;
-				::TextOutW(pDC->GetSafeHdc(), labelX, ty - 6, label, labelLen);
-				::SelectObject(pDC->GetSafeHdc(), oldLabelFont);
+				HGDIOBJ oldLabelFont = ::SelectObject(hdc, labelFont);
+				::GetTextExtentPoint32W(hdc, label, labelLen, &labelSize);
+				int labelX = labelSize.cx > w - padX ? x + padX : x + (w - labelSize.cx) / 2;
+				::ExtTextOutW(hdc, labelX, ty - lh / 2, ETO_CLIPPED, &clipRect, label, (UINT)labelLen, NULL);
+				::SelectObject(hdc, oldLabelFont);
 
 				CFolderTree *ft = (CFolderTree *)GetDocument();
 				if (ft != NULL && cur->source != NULL && cur->index != (ui32)-1) {
 					CString sizeString = GetSizeString(cur->source->sizes[cur->index], ft->totalspace, 0);
-					size = pDC->GetTextExtent(sizeString);
-					int sizeX = size.cx > w - 2 ? x + 2 : x + (w - size.cx) / 2;
-					pDC->TextOut(sizeX, ty + 6, sizeString);
+					::GetTextExtentPoint32W(hdc, sizeString.GetString(), sizeString.GetLength(), &size);
+					int sizeX = size.cx > w - padX ? x + padX : x + (w - size.cx) / 2;
+					::ExtTextOutW(hdc, sizeX, ty + lh / 2, ETO_CLIPPED, &clipRect, sizeString.GetString(), (UINT)sizeString.GetLength(), NULL);
 				}
-				pDC->SelectClipRgn(NULL);
+				if (sel) ::SetTextColor(hdc, RGB(0, 0, 0));
 				return;
 			}
-			if (!(cur->flags & 1) && h >= 36 && w >= 48 && cur->source != NULL && cur->index != (ui32)-1) {
+			if (!(cur->flags & 1) && h >= m_metrics.detailMinH && w >= m_metrics.detailMinW
+				&& cur->source != NULL && cur->index != (ui32)-1) {
 				// Enough room (probably) for the date and file size
 				CString string;
-				CSize size;
+				CSize textSize;
 				string.Empty();
 				PrintFileSize(string, cur->source->actualsizes[cur->index]);
-				size = pDC->GetTextExtent(string);
-				if (size.cx > w-2)
-					pDC->TextOut(x+2, ty+1, string);
-				else pDC->TextOut(x+(w-size.cx)/2, ty+1, string);
+				::GetTextExtentPoint32W(hdc, string.GetString(), string.GetLength(), &textSize);
+				int sx = (textSize.cx > w - padX) ? x + padX : x + (w - textSize.cx) / 2;
+				::ExtTextOutW(hdc, sx, ty + padY, ETO_CLIPPED, &clipRect, string.GetString(), (UINT)string.GetLength(), NULL);
+
 				string.Empty();
 				PrintDate(string, cur->source->times[cur->index]);
-				size = pDC->GetTextExtent(string);
-				if (size.cx > w-2)
-					pDC->TextOut(x+2, ty+11, string);
-				else pDC->TextOut(x+(w-size.cx)/2, ty+11, string);
-				ty -= 12;
+				::GetTextExtentPoint32W(hdc, string.GetString(), string.GetLength(), &textSize);
+				int dx = (textSize.cx > w - padX) ? x + padX : x + (w - textSize.cx) / 2;
+				::ExtTextOutW(hdc, dx, ty + lh, ETO_CLIPPED, &clipRect, string.GetString(), (UINT)string.GetLength(), NULL);
+				ty -= lh;
 			}
-			oldNameFont = ::SelectObject(pDC->GetSafeHdc(), nameFont);
-			::TextOutW(pDC->GetSafeHdc(), tx, ty, cur->name, len);
-			::SelectObject(pDC->GetSafeHdc(), oldNameFont);
-			if (sel) pDC->SetTextColor(RGB(0,0,0));
+			oldNameFont = ::SelectObject(hdc, nameFont);
+			::ExtTextOutW(hdc, tx, ty, ETO_CLIPPED, &clipRect, cur->name, (UINT)len, NULL);
+			::SelectObject(hdc, oldNameFont);
+			if (sel) ::SetTextColor(hdc, RGB(0, 0, 0));
 		}
-		pDC->SelectClipRgn(NULL);
 	}
 }
 
@@ -866,16 +947,22 @@ void CFolderView::OnPaint()
 	int h = rect.Height();
 	if (w <= 0 || h <= 0) return;
 
-	CDC memDC;
-	memDC.CreateCompatibleDC(&dc);
-	CBitmap bitmap;
-	bitmap.CreateCompatibleBitmap(&dc, w, h);
-	CBitmap *oldBitmap = memDC.SelectObject(&bitmap);
+	if (m_backDC.m_hDC == NULL || m_backWidth != w || m_backHeight != h) {
+		ReleaseBackBuffer();
+		if (m_backDC.CreateCompatibleDC(&dc) && m_backBitmap.CreateCompatibleBitmap(&dc, w, h)) {
+			CBitmap *prev = m_backDC.SelectObject(&m_backBitmap);
+			m_backOldBitmap = prev != NULL ? (HBITMAP)prev->GetSafeHandle() : NULL;
+			m_backWidth = w;
+			m_backHeight = h;
+		} else {
+			ReleaseBackBuffer();
+			OnDraw(&dc);
+			return;
+		}
+	}
 
-	OnDraw(&memDC);
-
-	dc.BitBlt(0, 0, w, h, &memDC, 0, 0, SRCCOPY);
-	memDC.SelectObject(oldBitmap);
+	OnDraw(&m_backDC);
+	dc.BitBlt(0, 0, w, h, &m_backDC, 0, 0, SRCCOPY);
 }
 
 void CFolderView::UpdateLiveScanLayout(AsyncScanEngine& engine, ui64 totalspace, ui64 freespace)
@@ -887,11 +974,14 @@ void CFolderView::UpdateLiveScanLayout(AsyncScanEngine& engine, ui64 totalspace,
 
 	if (m_width <= 0 || m_height <= 0) return;
 
+	m_dpi = SM_ComputeEffectiveDpi(SM_GetWindowDpi(m_hWnd), theApp.m_settings.ui_scale);
+	m_metrics = TreemapEngine::GetMetrics((int)m_dpi);
+
 	TreemapConfig config;
 	config.density = theApp.m_settings.density;
 	config.bias = theApp.m_settings.bias;
 	config.showFreeSpace = (showfreespace != 0);
-	config.dpi = (int)GetWindowDpi(m_hWnd);
+	config.dpi = (int)m_dpi;
 
 	selected = NULL;
 	lastcur = NULL;
@@ -927,9 +1017,10 @@ void CFolderView::SetDocument(CFreeDoc *doc)
 
 	UpdateTitleBar();
 	OnSize(0, m_width, m_height);
-	CDC *dc = GetDC();
-	OnDraw(dc);
-	ReleaseDC(dc);
+	if (::IsWindow(m_hWnd)) {
+		InvalidateRect(NULL, FALSE);
+		UpdateWindow();
+	}
 }
 
 void CFolderView::OnActivate(UINT nState, CWnd *pWndOther, BOOL bMinimized)
@@ -952,9 +1043,10 @@ void CFolderView::OnUpdate(CFreeDoc *doc)
 
 	OnSize(0, m_width, m_height);
 
-	CDC *dc = GetDC();
-	OnDraw(dc);
-	ReleaseDC(dc);
+	if (::IsWindow(m_hWnd)) {
+		InvalidateRect(NULL, FALSE);
+		UpdateWindow();
+	}
 
 	m_infotipwnd.SetShowDelay(theApp.m_settings.infotip_delay);
 	m_nametipwnd.SetShowDelay(theApp.m_settings.nametip_delay);
@@ -979,11 +1071,14 @@ void CFolderView::OnSize(UINT nType, int cx, int cy)
 		if (rootfolder == NULL) return;
 	}
 
+	m_dpi = SM_ComputeEffectiveDpi(SM_GetWindowDpi(m_hWnd), theApp.m_settings.ui_scale);
+	m_metrics = TreemapEngine::GetMetrics((int)m_dpi);
+
 	TreemapConfig config;
 	config.density = theApp.m_settings.density;
 	config.bias = theApp.m_settings.bias;
 	config.showFreeSpace = (showfreespace != 0);
-	config.dpi = (int)GetWindowDpi(m_hWnd);
+	config.dpi = (int)m_dpi;
 
 	TreemapEngine::ComputeLayout(0, 0, cx - 1, cy - 1, rootfolder, zoomlevel, config, m_layoutNodes);
 }

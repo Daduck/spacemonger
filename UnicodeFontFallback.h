@@ -62,6 +62,16 @@ inline bool SM_FontSupportsText(HDC dc, HFONT font, const wchar_t *text, int len
 inline HFONT SM_SelectFontForText(HDC dc, HFONT classicFont,
 	const std::vector<HFONT>& fallbackFonts, const wchar_t *text, int length)
 {
+	if (text != NULL && length > 0) {
+		bool allAscii = true;
+		for (int i = 0; i < length; ++i) {
+			if (text[i] < 0x20 || text[i] > 0x7E) {
+				allAscii = false;
+				break;
+			}
+		}
+		if (allAscii) return classicFont;
+	}
 	if (SM_FontSupportsText(dc, classicFont, text, length)) return classicFont;
 	for (size_t i = 0; i < fallbackFonts.size(); ++i) {
 		if (SM_FontSupportsText(dc, fallbackFonts[i], text, length))

@@ -4,10 +4,10 @@
 
 struct Lang {
 	int toolbar_bitmap_id;
+	const wchar_t *toolbar_labels[10];
 	const wchar_t *about_spacemonger;
 	const wchar_t *freeware;
 	const wchar_t *warranty;
-	const wchar_t *description;
 	const wchar_t *maintainer;
 	const wchar_t *project_website;
 	const wchar_t *report_bug;
@@ -39,6 +39,8 @@ struct Lang {
 	const wchar_t *scan_failed_format, *scan_partial_format, *scan_partial_notice_format;
 	const wchar_t *scan_partial_button_format, *scan_details_title;
 	const wchar_t *scan_details_summary_format, *scan_details_copy, *scan_unavailable;
+	const wchar_t *ui_scale_label;
+	const wchar_t **ui_scale_names;
 };
 
 struct LangEntry {

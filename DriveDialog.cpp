@@ -2,6 +2,7 @@
 #include "spacemonger.h"
 #include "DriveDialog.h"
 #include "Lang.h"
+#include "DpiUtil.h"
 
 namespace {
 
@@ -72,7 +73,9 @@ BOOL CDriveDialog::OnInitDialog()
 	int i, index;
 	LVITEMW item = {};
 
-	imagelist = ImageList_Create(32, 32, TRUE, 0, 26);
+	UINT dpi = SM_GetWindowDpi(m_hWnd);
+	int iconSize = SM_ScaleForDpi(32, dpi);
+	imagelist = ImageList_Create(iconSize, iconSize, ILC_COLOR32 | ILC_MASK, 0, 26);
 
 	CListCtrl *lc = (CListCtrl *)GetDlgItem(IDC_DRIVE_LIST);
 	::SendMessage(lc->m_hWnd, LVM_SETIMAGELIST, (WPARAM)LVSIL_NORMAL, (LPARAM)(HIMAGELIST)imagelist);

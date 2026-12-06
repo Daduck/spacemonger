@@ -7,6 +7,8 @@
 #include "PathUtil.h"
 #include "ScanAccounting.h"
 #include "Lang.h"
+#include "DpiUtil.h"
+#include <algorithm>
 #include <cmath>
 
 CFolderTree::CFolderTree()
@@ -281,12 +283,14 @@ IMPLEMENT_DYNCREATE(CFolderDialog, CDialog)
 
 BEGIN_MESSAGE_MAP(CFolderDialog, CDialog)
 	//{{AFX_MSG_MAP(CFolderDialog)
+	ON_WM_PAINT()
 	//}}AFX_MSG_MAP
 END_MESSAGE_MAP()
 
 CFolderDialog::CFolderDialog()
 {
 	cur_frame = 0;
+	m_displayFrame = 0;
 	cancelled = 0;
 }
 
@@ -305,6 +309,7 @@ void CFolderDialog::Reset(void)
 	if (!IsWindow(m_hWnd)) return;
 
 	cur_frame = 0;
+	m_displayFrame = 0;
 	cancelled = 0;
 
 	SetWindowText(CurLang->scanning);
@@ -323,15 +328,93 @@ void CFolderDialog::Reset(void)
 	DrawScanAnimation(0);
 }
 
-void CFolderDialog::DrawScanAnimation(ui32 frame)
+CRect CFolderDialog::GetAnimationRect(void) const
 {
-	CClientDC dc(this);
+	CRect client;
+	if (!::IsWindow(m_hWnd)) return CRect(0, 0, 0, 0);
+	GetClientRect(&client);
+
+	UINT dpi = SM_GetWindowDpi(m_hWnd);
+	int padX = SM_ScaleForDpi(6, dpi);
+	int padY = SM_ScaleForDpi(3, dpi);
+
+	int left = client.left + SM_ScaleForDpi(8, dpi);
+	int top = client.top + SM_ScaleForDpi(20, dpi);
+	int right = client.right / 3;
+	int bottom = client.bottom - SM_ScaleForDpi(14, dpi);
+
+	auto mapChildRect = [&](int id, CRect& rc) -> bool {
+		CWnd* child = GetDlgItem(id);
+		if (child == NULL || !::IsWindow(child->m_hWnd)) return false;
+		child->GetWindowRect(&rc);
+		ScreenToClient(&rc);
+		return true;
+	};
+
+	CRect pathRc, filesRc, progRc;
+	if (mapChildRect(IDC_PATH, pathRc)) {
+		left = pathRc.left;
+		top = pathRc.bottom + padY;
+	}
+	if (mapChildRect(IDC_STATIC_FILESFOUND, filesRc)) {
+		right = filesRc.left - padX;
+	}
+	if (mapChildRect(IDC_LOAD_PROGRESS, progRc)) {
+		bottom = progRc.top - padY;
+	}
+
+	int availW = right - left;
+	int availH = bottom - top;
+	if (availW <= 0 || availH <= 0) return CRect(0, 0, 0, 0);
+
+	// Preserve the 128x48 (8:3) aspect ratio cleanly inside the available slot.
+	int drawW = availW;
+	int drawH = (drawW * 48) / 128;
+	if (drawH > availH) {
+		drawH = availH;
+		drawW = (drawH * 128) / 48;
+	}
+	if (drawW <= 0 || drawH <= 0) return CRect(0, 0, 0, 0);
+
+	int drawX = left;
+	int drawY = top + (availH - drawH) / 2;
+	return CRect(drawX, drawY, drawX + drawW, drawY + drawH);
+}
+
+void CFolderDialog::OnPaint()
+{
+	CPaintDC dc(this);
+	CRect dest = GetAnimationRect();
+	if (dest.Width() <= 0 || dest.Height() <= 0) return;
+
+	HBITMAP frameBmp = theApp.m_scan_animation[m_displayFrame & 3];
+	if (frameBmp == NULL) return;
+
 	CDC srcdc;
 	srcdc.CreateCompatibleDC(&dc);
-	::SelectObject(srcdc.m_hDC, theApp.m_scan_animation[frame]);
-	CRect rect;
-	GetClientRect(&rect);
-	dc.BitBlt(8, rect.bottom - rect.top - (48 + 8) - 12, 128, 48, &srcdc, 0, 0, SRCCOPY);
+	HGDIOBJ oldBmp = ::SelectObject(srcdc.m_hDC, frameBmp);
+
+	int dw = dest.Width();
+	int dh = dest.Height();
+	if (dw % 128 == 0 && dh % 48 == 0) {
+		::SetStretchBltMode(dc.m_hDC, COLORONCOLOR);
+	} else {
+		::SetStretchBltMode(dc.m_hDC, HALFTONE);
+		::SetBrushOrgEx(dc.m_hDC, dest.left, dest.top, NULL);
+	}
+	dc.StretchBlt(dest.left, dest.top, dw, dh, &srcdc, 0, 0, 128, 48, SRCCOPY);
+	::SelectObject(srcdc.m_hDC, oldBmp);
+}
+
+void CFolderDialog::DrawScanAnimation(ui32 frame)
+{
+	m_displayFrame = frame & 3;
+	if (!::IsWindow(m_hWnd)) return;
+	CRect dest = GetAnimationRect();
+	if (dest.Width() > 0 && dest.Height() > 0) {
+		InvalidateRect(&dest, FALSE);
+		UpdateWindow();
+	}
 }
 
 void CFolderDialog::UpdateFromProgress(const ScanProgress& progress, ui64 usedspace)

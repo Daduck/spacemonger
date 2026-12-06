@@ -11,6 +11,7 @@
 #include "AboutDialog.h"
 #include "CommandPolicy.h"
 #include "PathUtil.h"
+#include "DpiUtil.h"
 #include <shobjidl.h>
 
 /////////////////////////////////////////////////////////////////////////////
@@ -281,11 +282,12 @@ void CSpaceMonger::OnSettings(void)
 	CSettingsDialog settingsdialog;
 	if (settingsdialog.DoModal() == IDOK) {
 		m_settings.Save();
+		((CMainFrame *)m_mainframe)->ApplyUiScale();
+		((CMainFrame *)m_mainframe)->m_toolbar.Reload();
 		if (m_view != NULL && m_document != NULL) {
 			m_view->OnUpdate(m_document);
 			((CFolderView *)m_view)->UpdateTitleBar();
 		}
-		((CMainFrame *)m_mainframe)->m_toolbar.Reload();
 	}
 }
 
@@ -381,6 +383,7 @@ void CCurrentSettings::Reset(void)
 	lang[1] = 's';
 	lang[2] = '\0';
 	lang[3] = '\0';
+	ui_scale = 0;
 }
 
 void CCurrentSettings::Load(void)
@@ -431,7 +434,11 @@ void CCurrentSettings::Load(void)
 	RegQueryValueEx(key, L"window_showcmd",		NULL, &type, (unsigned char *)&showcmd, &size);
 	size = sizeof(lang);
 	RegQueryValueExA(key, "lang",				NULL, &type, (unsigned char *)&lang, &size);
+	size = sizeof(ui_scale);
+	RegQueryValueEx(key, L"ui_scale",			NULL, &type, (unsigned char *)&ui_scale, &size);
 	RegCloseKey(key);
+
+	ui_scale = SM_NormalizeUiScale(ui_scale);
 
 	if (density < -3) density = -3;
 	if (density > 3) density = 3;
@@ -459,28 +466,9 @@ void CCurrentSettings::Load(void)
 	if (bias > 20) bias = 20;
 
 	// Ensure that the window's provided rectangle has at least a little of
-	// its area visible to the end-user.
-	int scrnwidth = GetSystemMetrics(SM_CXSCREEN), scrnheight = GetSystemMetrics(SM_CYSCREEN);
-	if (rect.top > rect.bottom) {
-		int temp = rect.top;
-		rect.top = rect.bottom;
-		rect.bottom = temp;
-	}
-	if (rect.left > rect.right) {
-		int temp = rect.left;
-		rect.left = rect.right;
-		rect.right = temp;
-	}
-	if (rect.right - rect.left > scrnwidth) rect.right = rect.left + scrnwidth;
-	if (rect.bottom - rect.top > scrnheight) rect.bottom = rect.top + scrnheight;
-	if (rect.top > scrnheight-8)
-		rect.bottom -= (rect.top - (scrnheight-8)), rect.top = scrnheight-8;
-	if (rect.left > scrnwidth-8)
-		rect.right -= (rect.left - (scrnwidth-8)), rect.left = scrnwidth-8;
-	if (rect.right < 8)
-		rect.left += (8-rect.right), rect.right = 8;
-	if (rect.bottom < 8)
-		rect.top += (8-rect.bottom), rect.bottom = 8;
+	// its area visible to the end-user on the nearest monitor's work area.
+	RECT workArea = SM_GetMonitorWorkAreaForRect(rect);
+	rect = SM_ClampRectToWorkArea(rect, workArea, 8);
 
 	// Ensure that the window's placement is comprehensible.
 	if (showcmd != SW_SHOWMINIMIZED && showcmd != SW_SHOWMAXIMIZED
@@ -556,5 +544,7 @@ void CCurrentSettings::Save(void)
 	RegSetValueEx(key, L"window_showcmd",	NULL, REG_DWORD, (unsigned char *)&showcmd, size);
 	size = sizeof(lang);
 	RegSetValueExA(key, "lang",				NULL, REG_SZ, (unsigned char *)&lang, 3);
+	size = sizeof(ui_scale);
+	RegSetValueEx(key, L"ui_scale",			NULL, REG_DWORD, (unsigned char *)&ui_scale, size);
 	RegCloseKey(key);
 }

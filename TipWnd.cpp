@@ -3,6 +3,7 @@
 #include "SpaceMonger.h"
 #include "TipWnd.h"
 #include "TipWndText.h"
+#include "DpiUtil.h"
 
 #ifdef _DEBUG
 #define new DEBUG_NEW
@@ -20,6 +21,7 @@ struct TipWndInfo {
 	wchar_t *text;
 	int textlen;
 	HFONT font;
+	HFONT defaultFont;
 	COLORREF bgcolor;
 	COLORREF textcolor;
 	COLORREF bordercolor;
@@ -66,11 +68,16 @@ enum {
 
 /***************************************************************************/
 
-static HFONT SetBestFont(HDC dc, TipWndInfo *info)
+static HFONT SetBestFont(HWND hwnd, HDC dc, TipWndInfo *info)
 {
 	if (info->font != NULL)
 		return (HFONT)::SelectObject(dc, info->font);
-	else return (HFONT)::SelectObject(dc, ::GetStockObject(DEFAULT_GUI_FONT));
+	if (info->defaultFont == NULL && hwnd != NULL) {
+		info->defaultFont = SM_CreateUiFontForDpi(SM_GetWindowDpi(hwnd), 9);
+	}
+	if (info->defaultFont != NULL)
+		return (HFONT)::SelectObject(dc, info->defaultFont);
+	return (HFONT)::SelectObject(dc, ::GetStockObject(DEFAULT_GUI_FONT));
 }
 
 static void ComputeTextExtents(HDC dc, TipWndInfo *info, SIZE *size)
@@ -141,6 +148,7 @@ static LRESULT CALLBACK TipWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM l
 		info->textlen = 0;
 		info->flags = TIPWND_ANCHOR_TOPLEFT|TIPWND_ALIGN_LEFT;
 		info->font = NULL;
+		info->defaultFont = NULL;
 		info->bgcolor = GetSysColor(COLOR_INFOBK);
 		info->bordercolor = RGB(0,0,0);
 		info->textcolor = GetSysColor(COLOR_INFOTEXT);
@@ -160,6 +168,7 @@ static LRESULT CALLBACK TipWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM l
 	case WM_DESTROY:
 		if (info != NULL) {
 			if (info->font != NULL) ::DeleteObject(info->font);
+			if (info->defaultFont != NULL) ::DeleteObject(info->defaultFont);
 			if (info->text != NULL) free(info->text);
 			free(info);
 		}
@@ -180,7 +189,12 @@ static LRESULT CALLBACK TipWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM l
 			::SetBkMode(dc, TRANSPARENT);
 			::SetTextAlign(dc, TA_TOP|TA_LEFT);
 
-			HFONT font = SetBestFont(dc, info);
+			UINT dpi = SM_GetWindowDpi(hwnd);
+			int border = SM_ScaleMin1(1, dpi);
+			int iconGap = SM_ScaleForDpi(4, dpi);
+			int iconVGap = SM_ScaleForDpi(2, dpi);
+
+			HFONT font = SetBestFont(hwnd, dc, info);
 
 			SIZE textsize;
 			ComputeTextExtents(dc, info, &textsize);
@@ -190,34 +204,34 @@ static LRESULT CALLBACK TipWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM l
 			pad.cx = pad.cy = 0;
 			SIZE iconoffset;
 			iconoffset.cx = iconoffset.cy = 0;
+			int delta = SM_ScaleForDpi((info->flags & 1) ? 32 : 16, dpi);
 			if (info->icon != NULL) {
-				int delta = (info->flags & 1) ? 32 : 16;
 				switch (info->flags & 6) {
 				case TIPWND_ICON_LEFT:
-					pad.cx = delta + 4;
+					pad.cx = delta + iconGap;
 					iconoffset.cx = 0;
-					textsize.cx += delta + 4;
+					textsize.cx += delta + iconGap;
 					if (textsize.cy < delta)
 						pad.cy = (delta-textsize.cy)/2, textsize.cy = delta;
 					break;
 				case TIPWND_ICON_RIGHT:
 					pad.cx = 0;
-					iconoffset.cx = textsize.cx + 4;
-					textsize.cx += delta + 4;
+					iconoffset.cx = textsize.cx + iconGap;
+					textsize.cx += delta + iconGap;
 					if (textsize.cy < delta)
 						pad.cy = (delta-textsize.cy)/2, textsize.cy = delta;
 					break;
 				case TIPWND_ICON_TOP:
-					pad.cy = delta + 2;
+					pad.cy = delta + iconVGap;
 					iconoffset.cx = 0;
-					textsize.cy += delta + 2;
+					textsize.cy += delta + iconVGap;
 					if (textsize.cx < delta)
 						pad.cx = (delta-textsize.cx)/2, textsize.cx = delta;
 					break;
 				case TIPWND_ICON_BOTTOM:
 					pad.cy = 0;
-					iconoffset.cy = textsize.cy + 2;
-					textsize.cy += delta + 2;
+					iconoffset.cy = textsize.cy + iconVGap;
+					textsize.cy += delta + iconVGap;
 					if (textsize.cx < delta)
 						pad.cx = (delta-textsize.cx)/2, textsize.cx = delta;
 					break;
@@ -225,20 +239,20 @@ static LRESULT CALLBACK TipWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM l
 			}
 
 			if ((info->flags & (TIPWND_ALIGN_LEFT|TIPWND_ALIGN_RIGHT)) == TIPWND_ALIGN_LEFT)
-				textpoint.x = 1+info->hpadding;
+				textpoint.x = border+info->hpadding;
 			else if ((info->flags & (TIPWND_ALIGN_LEFT|TIPWND_ALIGN_RIGHT)) == TIPWND_ALIGN_RIGHT)
-				textpoint.x = rect.right - 1 - info->hpadding - textsize.cx;
+				textpoint.x = rect.right - border - info->hpadding - textsize.cx;
 			else textpoint.x = rect.right / 2 - textsize.cx / 2;
 
 			if ((info->flags & (TIPWND_ALIGN_TOP|TIPWND_ALIGN_BOTTOM)) == TIPWND_ALIGN_TOP)
-				textpoint.y = 1+info->vpadding;
+				textpoint.y = border+info->vpadding;
 			else if ((info->flags & (TIPWND_ALIGN_TOP|TIPWND_ALIGN_BOTTOM)) == TIPWND_ALIGN_BOTTOM)
-				textpoint.y = rect.bottom - 1 - info->vpadding - textsize.cy;
+				textpoint.y = rect.bottom - border - info->vpadding - textsize.cy;
 			else textpoint.y = rect.bottom / 2 - textsize.cy / 2;
 
 			if (info->icon != NULL)
-				::DrawIcon(dc, textpoint.x+iconoffset.cx,
-					textpoint.y+iconoffset.cy, info->icon);
+				::DrawIconEx(dc, textpoint.x+iconoffset.cx,
+					textpoint.y+iconoffset.cy, info->icon, delta, delta, 0, NULL, DI_NORMAL);
 			textpoint.x += pad.cx;
 			textpoint.y += pad.cy;
 			DrawMultilineText(dc, info, &textpoint);
@@ -251,6 +265,8 @@ static LRESULT CALLBACK TipWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM l
 	case WM_ERASEBKGND:
 		{
 			HDC dc = (HDC)wParam;
+			UINT dpi = SM_GetWindowDpi(hwnd);
+			int border = SM_ScaleMin1(1, dpi);
 			
 			RECT rect;
 			::GetClientRect(hwnd, &rect);
@@ -260,13 +276,14 @@ static LRESULT CALLBACK TipWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM l
 			rect.left = 0;
 
 			HBRUSH bgcolor = ::CreateSolidBrush(info->bgcolor);
-			HBRUSH border = ::CreateSolidBrush(info->bordercolor);
-			::FrameRect(dc, &rect, border);
-			rect.top++, rect.left++;
-			rect.right--, rect.bottom--;
-			::FillRect(dc, &rect, bgcolor);
+			HBRUSH borderBrush = ::CreateSolidBrush(info->bordercolor);
+			::FillRect(dc, &rect, borderBrush);
+			rect.top += border, rect.left += border;
+			rect.right -= border, rect.bottom -= border;
+			if (rect.right > rect.left && rect.bottom > rect.top)
+				::FillRect(dc, &rect, bgcolor);
 			::DeleteObject(bgcolor);
-			::DeleteObject(border);
+			::DeleteObject(borderBrush);
 		}
 		return 1;
 
@@ -353,23 +370,27 @@ static LRESULT CALLBACK TipWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM l
 
 		case TW_AUTO_SIZE:
 			{
+				UINT dpi = SM_GetWindowDpi(hwnd);
+				int border = SM_ScaleMin1(1, dpi);
+				int iconGap = SM_ScaleForDpi(4, dpi);
+				int iconVGap = SM_ScaleForDpi(2, dpi);
 				SIZE size;
 				HDC dc = ::GetDC(hwnd);
-				HFONT oldfont = SetBestFont(dc, info);
+				HFONT oldfont = SetBestFont(hwnd, dc, info);
 				ComputeTextExtents(dc, info, &size);
 				::SelectObject(dc, oldfont);
 				::ReleaseDC(hwnd, dc);
 				if (info->icon != NULL) {
-					int delta = (info->flags & 1) ? 32 : 16;
+					int delta = SM_ScaleForDpi((info->flags & 1) ? 32 : 16, dpi);
 					switch (info->flags & 6) {
 					case TIPWND_ICON_LEFT:
 					case TIPWND_ICON_RIGHT:
-						size.cx += delta + info->hpadding*2;
+						size.cx += delta + iconGap;
 						if (size.cy < delta) size.cy = delta;
 						break;
 					case TIPWND_ICON_TOP:
 					case TIPWND_ICON_BOTTOM:
-						size.cy += delta + info->vpadding*2;
+						size.cy += delta + iconVGap;
 						if (size.cx < delta) size.cx = delta;
 						break;
 					}
@@ -377,11 +398,11 @@ static LRESULT CALLBACK TipWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM l
 
 				RECT rect;
 				::GetWindowRect(hwnd, &rect);
-				if (rect.right-rect.left != size.cx+2+info->hpadding*2
-					|| rect.bottom-rect.top != size.cy+2+info->vpadding*2)
+				int targetW = size.cx + border * 2 + info->hpadding * 2;
+				int targetH = size.cy + border * 2 + info->vpadding * 2;
+				if (rect.right - rect.left != targetW || rect.bottom - rect.top != targetH)
 					::SetWindowPos(hwnd, NULL, rect.left, rect.top,
-						size.cx+2+info->hpadding*2, size.cy+2+info->vpadding*2,
-						SWP_NOACTIVATE|SWP_NOZORDER);
+						targetW, targetH, SWP_NOACTIVATE | SWP_NOZORDER);
 				else ::RedrawWindow(hwnd, NULL, NULL, RDW_ERASE|RDW_INTERNALPAINT);
 			}
 			return 0;
@@ -581,13 +602,20 @@ static LRESULT CALLBACK TipWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM l
 					POINT point;
 					::GetWindowRect(hwnd, &rect);
 					::GetCursorPos(&point);
-					if (point.x + (rect.right-rect.left) > GetSystemMetrics(SM_CXSCREEN) - 16)
-						point.x = GetSystemMetrics(SM_CXSCREEN) - (rect.right-rect.left) - 16;
-					if (point.y + (rect.bottom-rect.top) > GetSystemMetrics(SM_CYSCREEN) - 16)
-						point.y = GetSystemMetrics(SM_CYSCREEN) - (rect.bottom-rect.top) - 16;
-					if (rect.left != point.x+16 || rect.top != point.y+16) {
-						::SetWindowPos(hwnd, NULL, point.x+16, point.y+16,
-							rect.right-rect.left, rect.bottom-rect.top, SWP_NOACTIVATE|SWP_NOZORDER);
+					UINT dpi = SM_GetWindowDpi(hwnd);
+					int offset = SM_ScaleForDpi(16, dpi);
+					RECT work = SM_GetMonitorWorkAreaForPoint(point);
+					int tipW = rect.right - rect.left;
+					int tipH = rect.bottom - rect.top;
+					int targetX = point.x + offset;
+					int targetY = point.y + offset;
+					if (targetX + tipW > work.right) targetX = work.right - tipW;
+					if (targetY + tipH > work.bottom) targetY = work.bottom - tipH;
+					if (targetX < work.left) targetX = work.left;
+					if (targetY < work.top) targetY = work.top;
+					if (rect.left != targetX || rect.top != targetY) {
+						::SetWindowPos(hwnd, NULL, targetX, targetY,
+							tipW, tipH, SWP_NOACTIVATE|SWP_NOZORDER);
 						info->ourmousex = info->ourmousey = -32768;
 					}
 					else ::RedrawWindow(hwnd, NULL, NULL, RDW_ERASE|RDW_INTERNALPAINT);
@@ -761,17 +789,18 @@ void CTipWnd::PushOnScreen(void)
 {
 	CRect rect;
 	GetWindowRect(&rect);
-	short int scrnwidth = GetSystemMetrics(SM_CXSCREEN);
-	short int scrnheight = GetSystemMetrics(SM_CYSCREEN);
-	if (rect.right > scrnwidth)
-		rect.left -= rect.right-scrnwidth, rect.right = scrnwidth;
-	if (rect.bottom > scrnheight)
-		rect.top -= rect.bottom-scrnheight, rect.top = scrnheight;
-	if (rect.left < 0)
-		rect.right -= 0-rect.left, rect.left = 0;
-	if (rect.top < 0)
-		rect.bottom -= 0-rect.top, rect.top = 0;
-	SetWindowPos(NULL, rect.left, rect.top, rect.right-rect.left, rect.bottom-rect.top,
+	RECT work = SM_GetMonitorWorkAreaForRect(rect);
+	int w = rect.Width();
+	int h = rect.Height();
+	if (rect.right > work.right)
+		rect.left = work.right - w, rect.right = work.right;
+	if (rect.bottom > work.bottom)
+		rect.top = work.bottom - h, rect.bottom = work.bottom;
+	if (rect.left < work.left)
+		rect.left = work.left, rect.right = work.left + w;
+	if (rect.top < work.top)
+		rect.top = work.top, rect.bottom = work.top + h;
+	SetWindowPos(NULL, rect.left, rect.top, w, h,
 		SWP_NOACTIVATE|SWP_NOZORDER|SWP_NOSIZE);
 }
 

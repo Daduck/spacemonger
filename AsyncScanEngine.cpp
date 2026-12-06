@@ -51,6 +51,7 @@ AsyncScanEngine::MeasuredTreeLock::MeasuredTreeLock(AsyncScanEngine& engine, Loc
 {
 	m_measure = kind == LockMetricKind::Layout;
 	if (kind == LockMetricKind::WorkerMutation) {
+		++engine.m_workerMutationTotalCounts[workerIndex];
 		// One deterministic sample per 256 mutations on each worker. Each worker
 		// owns its sequence and metric slot, so this adds no cross-worker traffic.
 		m_measure = (engine.m_workerMutationSequences[workerIndex]++ & 255) == 0;
@@ -94,6 +95,13 @@ TreeLockMetricSnapshot AsyncScanEngine::ReadMetrics(const BenchmarkLockMetrics& 
 	result.p95WaitNanoseconds = HistogramPercentile(metrics.waitHistogram, result.count, 95);
 	result.p95HoldNanoseconds = HistogramPercentile(metrics.holdHistogram, result.count, 95);
 	return result;
+}
+
+ui64 AsyncScanEngine::GetWorkerMutationAcquisitionCount() const
+{
+	ui64 total = 0;
+	for (ui64 count : m_workerMutationTotalCounts) total += count;
+	return total;
 }
 
 TreeLockMetricSnapshot AsyncScanEngine::GetWorkerMutationLockMetrics() const
@@ -157,6 +165,7 @@ bool AsyncScanEngine::StartScan(const std::wstring& rootPath, ui64 clusterMask, 
 #ifdef ASYNC_SCAN_BENCHMARK
 	m_workerMutationMetrics.assign(m_numThreads, BenchmarkLockMetrics{});
 	m_workerMutationSequences.assign(m_numThreads, 0);
+	m_workerMutationTotalCounts.assign(m_numThreads, 0);
 	m_layoutMetrics = BenchmarkLockMetrics{};
 #endif
 	m_cancelled.store(false);
@@ -245,6 +254,20 @@ void AsyncScanEngine::WorkerThread(size_t workerIndex)
 	m_activeWorkers.fetch_sub(1);
 }
 
+static void PropagateSizeDeltaLocked(CFolder* folder, ui64 sizeDelta)
+{
+	if (sizeDelta == 0) return;
+	CFolder* cur = folder;
+	while (cur != nullptr && cur->parent != nullptr) {
+		CFolder* parent = cur->parent;
+		unsigned int idx = cur->parentindex;
+		parent->sizes[idx] += sizeDelta;
+		parent->actualsizes[idx] += sizeDelta;
+		parent->size_children += sizeDelta;
+		cur = parent;
+	}
+}
+
 void AsyncScanEngine::ScanSubtree(size_t workerIndex, CFolder* folder, std::wstring& path, unsigned int depth)
 {
 	if (m_cancelled.load() || folder == nullptr) return;
@@ -256,7 +279,8 @@ void AsyncScanEngine::ScanSubtree(size_t workerIndex, CFolder* folder, std::wstr
 	WIN32_FIND_DATAW finddata;
 	std::wstring::size_type baseLength = PathUtil::AppendComponent(path, L"*.*");
 
-	HANDLE handle = FindFirstFileW(path.c_str(), &finddata);
+	HANDLE handle = FindFirstFileExW(path.c_str(), FindExInfoBasic, &finddata,
+		FindExSearchNameMatch, NULL, FIND_FIRST_EX_LARGE_FETCH);
 	DWORD enumerationError = handle == INVALID_HANDLE_VALUE ? GetLastError() : ERROR_SUCCESS;
 	// Always close the enumeration handle, including allocation exceptions.
 	struct FindHandle {
@@ -265,7 +289,7 @@ void AsyncScanEngine::ScanSubtree(size_t workerIndex, CFolder* folder, std::wstr
 	} findHandle{handle};
 	path.resize(baseLength);
 	if (handle == INVALID_HANDLE_VALUE) {
-		// FindFirstFile reports FILE_NOT_FOUND for an existing empty directory.
+		// FindFirstFileEx reports FILE_NOT_FOUND for an existing empty directory.
 		if (enumerationError == ERROR_FILE_NOT_FOUND) {
 			DWORD attributes = GetFileAttributesW(path.c_str());
 			if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY)) return;
@@ -275,12 +299,51 @@ void AsyncScanEngine::ScanSubtree(size_t workerIndex, CFolder* folder, std::wstr
 	}
 	BOOL gotfile = (handle != INVALID_HANDLE_VALUE);
 
+	struct PendingFile {
+		wchar_t* arenaName;
+		ui64 size;
+		ui64 actualSize;
+		ui64 writeTime;
+	};
 	struct FoundChildDir {
 		std::wstring name;
 		ui64 writeTime;
 	};
 
+	constexpr size_t kFileBatchSize = 256;
+	std::vector<PendingFile> pendingFiles;
 	std::vector<FoundChildDir> subdirs;
+	CStringArena& workerArena = *m_workerArenas[workerIndex];
+
+	auto flushFileBatch = [&]() -> bool {
+		if (pendingFiles.empty()) return true;
+		ui64 batchBytes = 0;
+		bool ok = true;
+		{
+#ifdef ASYNC_SCAN_BENCHMARK
+			MeasuredTreeLock lock(*this, LockMetricKind::WorkerMutation, workerIndex);
+#else
+			std::lock_guard<std::mutex> lock(m_treeMutex);
+#endif
+			for (const auto& f : pendingFiles) {
+				if (!folder->AddPreAllocatedFile(f.arenaName, f.size, f.actualSize, f.writeTime)) {
+					ok = false;
+					break;
+				}
+				batchBytes += f.size;
+			}
+			PropagateSizeDeltaLocked(folder, batchBytes);
+		}
+		if (batchBytes > 0) {
+			m_bytesScanned.fetch_add(batchBytes, std::memory_order_relaxed);
+		}
+		pendingFiles.clear();
+		if (!ok) {
+			Abort(true);
+			return false;
+		}
+		return true;
+	};
 
 	while (gotfile && !m_cancelled.load()) {
 		if (finddata.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
@@ -306,36 +369,35 @@ void AsyncScanEngine::ScanSubtree(size_t workerIndex, CFolder* folder, std::wstr
 			FoundChildDir dir;
 			dir.name = finddata.cFileName;
 			dir.writeTime = *(ui64 *)&finddata.ftLastWriteTime;
-			subdirs.push_back(dir);
+			subdirs.push_back(std::move(dir));
 		} else {
 			m_numFiles.fetch_add(1, std::memory_order_relaxed);
 
-			std::wstring::size_type fileLength = PathUtil::AppendComponent(path, finddata.cFileName);
-
 			SM_FILE_SIZE_INFO sizeinfo;
-			SM_LoadFileSizeInfoW(path.c_str(), &finddata, &sizeinfo);
+			if (SM_ShouldLoadAllocatedSize(finddata.dwFileAttributes)) {
+				std::wstring::size_type fileLength = PathUtil::AppendComponent(path, finddata.cFileName);
+				SM_LoadFileSizeInfoW(path.c_str(), &finddata, &sizeinfo);
+				path.resize(fileLength);
+			} else {
+				sizeinfo.logical_size = SM_MakeFileSize(finddata.nFileSizeLow, finddata.nFileSizeHigh);
+				sizeinfo.allocated_size = 0;
+				sizeinfo.attributes = finddata.dwFileAttributes;
+				sizeinfo.has_allocated_size = 0;
+			}
 
 			ui64 actualsize = (ui64)SM_GetLogicalFileSize(&sizeinfo);
 			ui64 size = (ui64)SM_ChooseDisplayedFileSize(&sizeinfo, m_clusterMask, m_aligned);
 
-			BOOL added;
-			{
-#ifdef ASYNC_SCAN_BENCHMARK
-				MeasuredTreeLock lock(*this, LockMetricKind::WorkerMutation, workerIndex);
-#else
-				std::lock_guard<std::mutex> lock(m_treeMutex);
-#endif
-				added = folder->AddFileWithArena(*m_workerArenas[workerIndex], finddata.cFileName,
-					(ui32)wcslen(finddata.cFileName), size, actualsize, *(ui64 *)&finddata.ftLastWriteTime);
-			}
-
-			if (!added) {
-				// Out of memory: abort the whole scan instead of silently dropping entries.
+			wchar_t* arenaName = SM_ArenaWcsDup(workerArena, finddata.cFileName, (int)wcslen(finddata.cFileName));
+			if (arenaName == nullptr) {
+				flushFileBatch();
 				Abort(true);
-			} else {
-				m_bytesScanned.fetch_add(size, std::memory_order_relaxed);
+				break;
 			}
-			path.resize(fileLength);
+			pendingFiles.push_back(PendingFile{arenaName, size, actualsize, *(ui64 *)&finddata.ftLastWriteTime});
+			if (pendingFiles.size() >= kFileBatchSize) {
+				if (!flushFileBatch()) break;
+			}
 		}
 
 	next_file:
@@ -349,6 +411,7 @@ void AsyncScanEngine::ScanSubtree(size_t workerIndex, CFolder* folder, std::wstr
 	FindClose(handle);
 	findHandle.value = INVALID_HANDLE_VALUE;
 
+	if (!flushFileBatch()) return;
 	if (m_cancelled.load()) return;
 
 	// Update reported path for UI
@@ -357,34 +420,61 @@ void AsyncScanEngine::ScanSubtree(size_t workerIndex, CFolder* folder, std::wstr
 		m_latestPath = path;
 	}
 
-	// Process subdirectories. Each child is attached to its parent BEFORE it is
-	// dispatched or scanned, so the tree owns every folder from the moment it
-	// exists (nothing to clean up on cancellation) and no other thread can be
-	// mutating a child while it gets attached.
+	if (subdirs.empty()) return;
+
+	// Prepare child CFolder objects and arena-allocated names outside the global
+	// tree lock, then attach the whole directory's children in one lock acquisition.
+	struct PreparedSubdir {
+		wchar_t* arenaName;
+		CFolder* child;
+		std::wstring name;
+		ui64 writeTime;
+	};
+	std::vector<PreparedSubdir> prepared;
+	prepared.reserve(subdirs.size());
 	for (auto& dir : subdirs) {
 		if (m_cancelled.load()) break;
-
-		CFolder *child = new CFolder;
-		BOOL added;
-		{
-#ifdef ASYNC_SCAN_BENCHMARK
-			MeasuredTreeLock lock(*this, LockMetricKind::WorkerMutation, workerIndex);
-#else
-			std::lock_guard<std::mutex> lock(m_treeMutex);
-#endif
-			added = folder->AddFolderWithArena(*m_workerArenas[workerIndex], dir.name.c_str(),
-				(ui32)dir.name.length(), child, dir.writeTime);
-		}
-
-		if (!added) {
-			// Out of memory: abort the whole scan instead of silently dropping the subtree.
-			delete child;
+		wchar_t* arenaName = SM_ArenaWcsDup(workerArena, dir.name.c_str(), (int)dir.name.length());
+		if (arenaName == nullptr) {
+			for (auto& p : prepared) delete p.child;
 			Abort(true);
-			break;
+			return;
 		}
+		CFolder* child = nullptr;
+		try {
+			child = new CFolder;
+		} catch (...) {
+			for (auto& p : prepared) delete p.child;
+			throw;
+		}
+		prepared.push_back(PreparedSubdir{arenaName, child, std::move(dir.name), dir.writeTime});
+	}
+
+	if (m_cancelled.load()) {
+		for (auto& p : prepared) delete p.child;
+		return;
+	}
+
+	{
+#ifdef ASYNC_SCAN_BENCHMARK
+		MeasuredTreeLock lock(*this, LockMetricKind::WorkerMutation, workerIndex);
+#else
+		std::lock_guard<std::mutex> lock(m_treeMutex);
+#endif
+		for (size_t i = 0; i < prepared.size(); ++i) {
+			if (!folder->AddPreAllocatedFolder(prepared[i].arenaName, prepared[i].child, prepared[i].writeTime)) {
+				for (size_t j = i; j < prepared.size(); ++j) delete prepared[j].child;
+				Abort(true);
+				return;
+			}
+		}
+	}
+
+	for (const auto& p : prepared) {
+		if (m_cancelled.load()) break;
 
 		std::wstring childPath = path;
-		PathUtil::AppendComponent(childPath, dir.name.c_str());
+		PathUtil::AppendComponent(childPath, p.name.c_str());
 		if (!childPath.empty() && childPath.back() != L'\\') {
 			childPath += L'\\';
 		}
@@ -395,7 +485,7 @@ void AsyncScanEngine::ScanSubtree(size_t workerIndex, CFolder* folder, std::wstr
 			std::lock_guard<std::mutex> lock(m_queueMutex);
 			if (!m_stopWorkers.load() && m_taskQueue.size() < m_numThreads * 2) {
 				m_pendingTasks.fetch_add(1);
-				m_taskQueue.push(ScanTask{child, childPath, depth + 1});
+				m_taskQueue.push(ScanTask{p.child, childPath, depth + 1});
 				dispatchedAsTask = true;
 			}
 		}
@@ -403,7 +493,7 @@ void AsyncScanEngine::ScanSubtree(size_t workerIndex, CFolder* folder, std::wstr
 		if (dispatchedAsTask) {
 			m_queueCv.notify_one();
 		} else {
-			ScanSubtree(workerIndex, child, childPath, depth + 1);
+			ScanSubtree(workerIndex, p.child, childPath, depth + 1);
 		}
 	}
 }
@@ -561,23 +651,6 @@ CFolder* AsyncScanEngine::DetachResult(CStringArena& targetArena)
 	return result;
 }
 
-static ui64 ComputeLiveSizes(CFolder* folder)
-{
-	if (folder == nullptr) return 0;
-
-	ui64 total_children = 0;
-	for (unsigned int i = 0; i < folder->cur; ++i) {
-		if (folder->children[i] != nullptr) {
-			ui64 childSize = ComputeLiveSizes(folder->children[i]);
-			folder->sizes[i] = childSize;
-			folder->actualsizes[i] = childSize;
-			total_children += childSize;
-		}
-	}
-	folder->size_children = total_children;
-	return folder->size_self + total_children;
-}
-
 void AsyncScanEngine::GenerateLiveLayout(
 	int w, int h,
 	ui64 totalDiskSpace,
@@ -598,8 +671,8 @@ void AsyncScanEngine::GenerateLiveLayout(
 	if (m_rootFolder == nullptr || m_cancelled.load()) return;
 
 	try {
-		ComputeLiveSizes(m_rootFolder);
-
+		// Sizes are maintained incrementally via PropagateSizeDeltaLocked as
+		// files are batched in, so no O(N) full-tree ComputeLiveSizes walk is needed.
 		unsigned int rootCount = m_rootFolder->cur;
 		if (rootCount == 0 && totalDiskSpace == 0) return;
 

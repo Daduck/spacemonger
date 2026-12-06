@@ -104,10 +104,16 @@ BOOL CFolder::MoreEntries(void)
 
 BOOL CFolder::AddFileWithArena(CStringArena &arena, const wchar_t *name, ui32 namelen, ui64 size, ui64 actual_size, ui64 time)
 {
+	wchar_t *arenaName = SM_ArenaWcsDup(arena, name, namelen);
+	return AddPreAllocatedFile(arenaName, size, actual_size, time);
+}
+
+BOOL CFolder::AddPreAllocatedFile(wchar_t *arenaName, ui64 size, ui64 actual_size, ui64 time)
+{
+	if (arenaName == NULL) return 0;
 	if (cur >= max && !MoreEntries()) return 0;
 
-	names[cur] = SM_ArenaWcsDup(arena, name, namelen);
-	if (names[cur] == NULL) return 0;
+	names[cur] = arenaName;
 	actualsizes[cur] = actual_size;
 	times[cur] = time;
 	size_self += (sizes[cur] = size);
@@ -118,10 +124,16 @@ BOOL CFolder::AddFileWithArena(CStringArena &arena, const wchar_t *name, ui32 na
 
 BOOL CFolder::AddFolderWithArena(CStringArena &arena, const wchar_t *name, ui32 namelen, CFolder *folder, ui64 time)
 {
+	wchar_t *arenaName = SM_ArenaWcsDup(arena, name, namelen);
+	return AddPreAllocatedFolder(arenaName, folder, time);
+}
+
+BOOL CFolder::AddPreAllocatedFolder(wchar_t *arenaName, CFolder *folder, ui64 time)
+{
+	if (arenaName == NULL) return 0;
 	if (cur >= max && !MoreEntries()) return 0;
 
-	names[cur] = SM_ArenaWcsDup(arena, name, namelen);
-	if (names[cur] == NULL) return 0;
+	names[cur] = arenaName;
 	size_children += (sizes[cur] = folder->SizeTotal());
 	actualsizes[cur] = sizes[cur];
 	times[cur] = time;

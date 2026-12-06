@@ -359,9 +359,7 @@ static Sample RunSample(const Fixture& fixture, unsigned int sampleIndex, bool l
 	sample.files = progress.numFiles;
 	sample.folders = progress.numFolders;
 	sample.bytes = progress.bytesScanned;
-	// Each discovered file and folder is inserted under exactly one worker
-	// mutation lock. This derives total acquisitions from verified scan progress.
-	sample.workerMutationAcquisitions = progress.numFiles + progress.numFolders;
+	sample.workerMutationAcquisitions = engine.GetWorkerMutationAcquisitionCount();
 	sample.layoutCalls = layoutCalls;
 	sample.nonEmptyLayoutCalls = nonEmptyLayoutCalls;
 	sample.layoutObservations = std::move(layoutObservations);

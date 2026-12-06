@@ -42,8 +42,23 @@ struct TreemapConfig {
 		: density(0), bias(0), showFreeSpace(true), dpi(96) {}
 };
 
+struct TreemapMetrics {
+	int dpi;
+	int frameThickness; // 1 @ 96 DPI (black outline & 3D bevel stroke)
+	int border;         // 3 @ 96 DPI (folder left/right/bottom inset)
+	int headerHeight;   // 12 @ 96 DPI (folder top inset including title strip)
+	int textPadX;       // 2 @ 96 DPI
+	int textPadY;       // 1 @ 96 DPI
+	int detailMinW;     // 48 @ 96 DPI
+	int detailMinH;     // 36 @ 96 DPI
+	int lineHeight;     // 12 @ 96 DPI
+};
+
 class TreemapEngine {
 public:
+	// Returns DPI-scaled geometry and text metrics (exact 96-DPI values when dpi == 96)
+	static TreemapMetrics GetMetrics(int dpi);
+
 	// Computes layout for the given folder tree into a flat vector of TreemapNode
 	static void ComputeLayout(
 		int x, int y, int w, int h,
@@ -59,7 +74,8 @@ public:
 	// Finds the innermost item (file or folder header) at point (px, py)
 	static const TreemapNode* HitTestItem(
 		const std::vector<TreemapNode> &nodes,
-		int px, int py
+		int px, int py,
+		int dpi = 96
 	);
 
 	// Finds the tightest container folder enclosing point (px, py)

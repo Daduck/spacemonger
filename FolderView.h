@@ -42,6 +42,7 @@ public:
 
 	void UpdateTitleBar(void);
 	void RecreateFonts(void);
+	void OnDpiChanged(UINT newDpi);
 
 	void SelectFolder(const TreemapNode *cur);
 	void BuildTitleReverseW(CFolder *folder, std::wstring& string);
@@ -79,6 +80,7 @@ protected:
 	void SetupInfoTip(const TreemapNode *cur);
 	void SetupNameTip(const TreemapNode *cur);
 	void SetNameTipFont(HFONT font);
+	void ReleaseBackBuffer(void);
 
 protected:
 	CPalette m_palette;
@@ -86,6 +88,13 @@ protected:
 	CFont minifont;
 	std::vector<HFONT> m_unicodeFonts;
 	HFONT m_nameTipFontChoice;
+	UINT m_dpi;
+	TreemapMetrics m_metrics;
+	CDC m_backDC;
+	CBitmap m_backBitmap;
+	HBITMAP m_backOldBitmap;
+	int m_backWidth;
+	int m_backHeight;
 	CFolder *rootfolder;
 	std::vector<TreemapNode> m_layoutNodes;
 	// Owns the name strings referenced by live-scan layout nodes, so the

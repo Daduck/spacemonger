@@ -731,6 +731,58 @@ static int test_access_denied_reports_scan_status()
 	return 1;
 }
 
+static int test_batched_scan_and_incremental_live_sizes()
+{
+	// Create >256 files in a nested directory to cross the kFileBatchSize (256)
+	// boundary and verify incremental parent size propagation matches finalized totals.
+	std::wstring tempDir = CreateTempTestDirectory();
+	std::wstring sub = tempDir + L"\\batch_sub";
+	std::wstring deep = sub + L"\\deep";
+	CHECK(CreateDirectoryW(sub.c_str(), nullptr));
+	CHECK(CreateDirectoryW(deep.c_str(), nullptr));
+
+	for (int i = 0; i < 300; ++i) {
+		CreateDummyFile(deep + L"\\f_" + std::to_wstring(i) + L".bin", 10);
+	}
+	CreateDummyFile(sub + L"\\sibling.bin", 2000);
+
+	AsyncScanEngine engine;
+	CHECK(engine.StartScan(PathUtil::EnsureTrailingBackslash(PathUtil::PrepareLongPath(tempDir)), 0, false, 2));
+	while (engine.IsScanning()) {
+		Sleep(5);
+	}
+	engine.WaitForCompletion();
+
+	ScanProgress p = engine.GetProgress();
+	CHECK(p.isComplete && !p.isFailed && !p.isCancelled);
+	CHECK(p.numFiles == 301);
+	CHECK(p.numFolders == 2);
+	CHECK(p.bytesScanned == 5000);
+
+	std::vector<TreemapNode> nodes;
+	std::vector<std::wstring> names;
+	engine.GenerateLiveLayout(1000, 500, 0, 0, TreemapConfig{}, nodes, names);
+	bool foundBatchSub = false, foundDeep = false;
+	for (const auto& n : nodes) {
+		if (n.name != nullptr && wcscmp(n.name, L"batch_sub") == 0) {
+			foundBatchSub = true;
+			CHECK(n.w == 1000 && n.h == 500);
+		}
+		if (n.name != nullptr && wcscmp(n.name, L"deep") == 0) {
+			foundDeep = true;
+			CHECK(n.w > 0 && n.h > 0);
+		}
+	}
+	CHECK(foundBatchSub && foundDeep);
+
+	CStringArena arena;
+	CFolder* root = engine.DetachResult(arena);
+	CHECK(root != nullptr && root->SizeTotal() == 5000);
+	delete root;
+	DeleteTestDirectory(tempDir);
+	return 1;
+}
+
 int main()
 {
 	if (!test_missing_scan_root_is_not_success()) return 1;
@@ -748,6 +800,7 @@ int main()
 	if (!test_live_layout_nested_folders()) return 1;
 	if (!test_live_layout_during_active_multilevel_scan()) return 1;
 	if (!test_live_layout_survives_engine_destruction()) return 1;
+	if (!test_batched_scan_and_incremental_live_sizes()) return 1;
 	printf("AsyncScan_test passed successfully.\n");
 	return 0;
 }

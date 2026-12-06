@@ -1,4 +1,3 @@
-
 #ifndef CMAINFRAME_H
 #define CMAINFRAME_H
 
@@ -12,6 +11,7 @@
 #pragma pop_macro("bool")
 #endif
 #include "ScanNotice.h"
+#include "ToolbarLayout.h"
 
 #define WM_SCAN_NOTICE_CLICKED (WM_APP + 42)
 
@@ -22,7 +22,7 @@ protected:
 	DECLARE_MESSAGE_MAP()
 };
 
-class CMainToolBar : public CToolBar {
+class CMainToolBar : public CWnd {
 public:
 	CMainToolBar();
 	virtual ~CMainToolBar();
@@ -39,13 +39,45 @@ public:
 	void UpdateButtonsForView(class CFolderView *view);
 
 	void Reload(void);
+	void SetDpi(UINT dpi);
+	int GetPreferredHeight(void) const { return m_preferredHeight; }
+	int GetPreferredWidth(void) const { return m_preferredWidth; }
 
 protected:
+	void RebuildLayout(void);
+	void RebuildScaledIcons(void);
+	void DestroyGdiResources(void);
+	void SetButtonEnabledIfChanged(int iconIndex, BOOL enable);
+	int HitTestButton(CPoint point) const;
+
 	//{{AFX_MSG(CMainToolBar)
-	afx_msg void OnIgnoreUpdate(CCmdUI *ui);
+	afx_msg void OnPaint();
+	afx_msg BOOL OnEraseBkgnd(CDC *pDC);
+	afx_msg void OnLButtonDown(UINT nFlags, CPoint point);
+	afx_msg void OnMouseMove(UINT nFlags, CPoint point);
+	afx_msg void OnLButtonUp(UINT nFlags, CPoint point);
+	afx_msg void OnCaptureChanged(CWnd *pWnd);
+	afx_msg void OnCancelMode();
+	afx_msg void OnSysColorChange();
+	afx_msg void OnDestroy();
 	//}}AFX_MSG
 	DECLARE_MESSAGE_MAP()
 
+protected:
+	UINT m_dpi;
+	int m_preferredWidth;
+	int m_preferredHeight;
+	HFONT m_font;
+	HBITMAP m_sourceIcons;
+	HBITMAP m_scaledIcons;
+	HBITMAP m_disabledIcons;
+	HBRUSH m_checkedBrush;
+	std::vector<ToolbarItemSpec> m_specs;
+	std::vector<ToolbarItemLayout> m_layout;
+	BOOL m_enabled[10];
+	BOOL m_checked[10];
+	int m_pressedIndex;
+	BOOL m_pressedInside;
 };
 
 class CMainFrame : public CFrameWnd {
@@ -56,11 +88,14 @@ public:
 	BOOL PreCreateWindow(CREATESTRUCT& cs);
 
 	virtual void RecalcLayout(BOOL bNotify);
+	void ApplyUiScale(void);
 	void SetScanNotice(ui64 skippedDirectories, DWORD firstError,
 		const std::vector<std::wstring>& paths);
 	void ClearScanNotice(void);
 
 protected:
+	void UpdateNoticeFont(void);
+
 	//{{AFX_MSG(CMainFrame)
 	afx_msg int OnCreate(LPCREATESTRUCT lpCreateStruct);
 	afx_msg void OnDestroy(void);
@@ -82,10 +117,11 @@ public:
 	CMainToolBar m_toolbar;
 
 protected:
+	UINT m_dpi;
+	CFont m_noticeFont;
 	CScanNoticeButton m_scanNoticeButton;
 	ScanNoticeState m_scanNotice;
 	std::vector<std::wstring> m_skippedPaths;
 };
 
 #endif
-

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(SpaceMonger VERSION 1.4.4 LANGUAGES CXX RC)
+project(SpaceMonger VERSION 1.4.5 LANGUAGES CXX RC)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -62,6 +62,7 @@ set_property(TARGET SpaceMonger PROPERTY VS_DPI_AWARE "OFF")
 target_include_directories(SpaceMonger PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(SpaceMonger PRIVATE WIN32 _WINDOWS UNICODE _UNICODE)
 target_compile_options(SpaceMonger PRIVATE /W3 /EHsc /utf-8)
+target_link_libraries(SpaceMonger PRIVATE msimg32)
 target_precompile_headers(SpaceMonger PRIVATE Stdafx.h)
 set_source_files_properties(PathUtil.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 set_source_files_properties(AsyncScanEngine.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
@@ -260,6 +261,33 @@ set_target_properties(Treemap_test PROPERTIES
   MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"
 )
 add_test(NAME Treemap_test COMMAND Treemap_test)
+
+add_executable(DpiUtil_test
+  tests/DpiUtil_test.cpp
+  DpiUtil.h
+)
+target_include_directories(DpiUtil_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions(DpiUtil_test PRIVATE WIN32 _WINDOWS UNICODE _UNICODE)
+target_compile_options(DpiUtil_test PRIVATE /W3 /EHsc)
+target_link_libraries(DpiUtil_test PRIVATE gdi32 user32)
+set_target_properties(DpiUtil_test PROPERTIES
+  MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"
+)
+add_test(NAME DpiUtil_test COMMAND DpiUtil_test)
+
+add_executable(ToolbarLayout_test
+  tests/ToolbarLayout_test.cpp
+  ToolbarLayout.h
+  DpiUtil.h
+)
+target_include_directories(ToolbarLayout_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions(ToolbarLayout_test PRIVATE WIN32 _WINDOWS UNICODE _UNICODE)
+target_compile_options(ToolbarLayout_test PRIVATE /W3 /EHsc /utf-8)
+target_link_libraries(ToolbarLayout_test PRIVATE gdi32 user32)
+set_target_properties(ToolbarLayout_test PROPERTIES
+  MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"
+)
+add_test(NAME ToolbarLayout_test COMMAND ToolbarLayout_test)
 
 # Bound concurrency regressions in CI as well as local CTest runs.
 set_tests_properties(AsyncScan_test DiskUsage_test PROPERTIES TIMEOUT 60)

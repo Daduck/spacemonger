@@ -34,16 +34,23 @@ static const wchar_t *attribnames[] = {
 	L"Read-Only", L"Reparse-Pt", L"Sparse", L"System", L"Temp",
 };
 
+static const wchar_t *uiscalenames[] = {
+	L"100% (Default)", L"110%", L"125%", L"150%", L"175%",
+};
+
 Lang LangUs = {
 	IDR_TOOLBAR_EN,
+	{
+		L"Open", L"Reload", L"Zoom Full", L"Zoom In", L"Zoom Out",
+		L"Free Space", L"Run or Open", L"Delete", L"Setup", L"About"
+	},
 	L"About SpaceMonger",
 	L"THIS PROGRAM IS FREEWARE.",
 	L"You may distribute this program freely.  Because this program is"
 		L" free, the author cannot and will not assume responsibility"
 		L" for this program's behavior.  There are no warranties of any"
 		L" kind, expressed or implied, on this product.",
-	L"An independently maintained continuation of the classic SpaceMonger.",
-	L"Current maintainer: Johnny J. Andersen (Anderki.dk)",
+	L"Modernized by: Johnny J. Andersen (Anderki.dk)",
 	L"&Project website",
 	L"&Report a bug",
 	L"SpaceMonger could not open this URL:\n%s",
@@ -77,6 +84,8 @@ Lang LangUs = {
 	L"%llu folders were skipped; showing %llu paths.",
 	L"Copy paths",
 	L"Unavailable (estimate)",
+	L"UI Scale:",
+	uiscalenames,
 };
 
 static const wchar_t *ukcolornames[] = {
@@ -86,14 +95,17 @@ static const wchar_t *ukcolornames[] = {
 
 Lang LangUk = {
 	IDR_TOOLBAR_EN,
+	{
+		L"Open", L"Reload", L"Zoom Full", L"Zoom In", L"Zoom Out",
+		L"Free Space", L"Run or Open", L"Delete", L"Setup", L"About"
+	},
 	L"About SpaceMonger",
 	L"THIS PROGRAM IS FREEWARE.",
 	L"You may distribute this program freely.  Because this program is"
 		L" free, the author cannot and will not assume responsibility"
 		L" for this program's behavior.  There are no warranties of any"
 		L" kind, expressed or implied, on this product.",
-	L"An independently maintained continuation of the classic SpaceMonger.",
-	L"Current maintainer: Johnny J. Andersen (Anderki.dk)",
+	L"Modernized by: Johnny J. Andersen (Anderki.dk)",
 	L"&Project website",
 	L"&Report a bug",
 	L"SpaceMonger could not open this URL:\n%s",
@@ -127,5 +139,7 @@ Lang LangUk = {
 	L"%llu folders were skipped; showing %llu paths.",
 	L"Copy paths",
 	L"Unavailable (estimate)",
+	L"UI Scale:",
+	uiscalenames,
 };
 

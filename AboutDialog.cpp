@@ -37,7 +37,6 @@ BOOL CAboutDialog::OnInitDialog()
 	SetWindowText(CurLang->about_spacemonger);
 	SetDlgItemText(IDC_STATIC_FREEWARE, CurLang->freeware);
 	SetDlgItemText(IDC_STATIC_WARRANTY, CurLang->warranty);
-	SetDlgItemText(IDC_STATIC_DESCRIPTION, CurLang->description);
 	SetDlgItemText(IDC_STATIC_MAINTAINER, CurLang->maintainer);
 	SetDlgItemText(IDC_PROJECT_WEBSITE, CurLang->project_website);
 	SetDlgItemText(IDC_REPORT_BUG, CurLang->report_bug);

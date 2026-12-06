@@ -2,6 +2,26 @@
 #include <windows.h>
 #include <algorithm>
 
+TreemapMetrics TreemapEngine::GetMetrics(int dpi)
+{
+	if (dpi <= 0) dpi = 96;
+	if (dpi == 96) {
+		return TreemapMetrics{ 96, 1, 3, 12, 2, 1, 48, 36, 12 };
+	}
+
+	TreemapMetrics m{};
+	m.dpi = dpi;
+	m.frameThickness = (dpi >= 168) ? (std::max)(1, MulDiv(1, dpi, 96)) : 1;
+	m.border = (std::max)(3 * m.frameThickness, MulDiv(3, dpi, 96));
+	m.headerHeight = (std::max)(m.border + MulDiv(9, dpi, 96), MulDiv(12, dpi, 96));
+	m.textPadX = (std::max)(1, MulDiv(2, dpi, 96));
+	m.textPadY = (std::max)(1, MulDiv(1, dpi, 96));
+	m.detailMinW = MulDiv(48, dpi, 96);
+	m.detailMinH = MulDiv(36, dpi, 96);
+	m.lineHeight = MulDiv(12, dpi, 96);
+	return m;
+}
+
 void TreemapEngine::GetMinDimensions(int density, int dpi, int &outHMin, int &outVMin)
 {
 	static const int minsizes[][2] = {
@@ -62,6 +82,7 @@ static void ComputeLayoutInternal(
 	CFolder *folder,
 	int depth,
 	const TreemapConfig &config,
+	const TreemapMetrics &metrics,
 	int hmin, int vmin,
 	std::vector<TreemapNode> &outNodes);
 
@@ -70,6 +91,7 @@ static void SizeFolders(
 	CFolder *folder,
 	int *index, int *scratch, int numindices, int depth,
 	const TreemapConfig &config,
+	const TreemapMetrics &metrics,
 	int hmin, int vmin,
 	std::vector<TreemapNode> &outNodes)
 {
@@ -135,17 +157,22 @@ static void SizeFolders(
 		x2 = x; y2 = y + split; w2 = w; h2 = h - split;
 	}
 
+	const int childPadX = 2 * metrics.border;
+	const int childPadY = metrics.headerHeight + metrics.border;
+
 	// Subdivide list1
 	if (numlist1 > 1 && w1 > hmin && h1 > vmin) {
-		SizeFolders(x1, y1, w1, h1, folder, index, scratch, numlist1, depth, config, hmin, vmin, outNodes);
+		SizeFolders(x1, y1, w1, h1, folder, index, scratch, numlist1, depth, config, metrics, hmin, vmin, outNodes);
 	} else if (numlist1 > 0) {
 		if (w1 > hmin && h1 > vmin) {
 			AddNode(outNodes, folder, index[0],
 				depth, (si16)x1, (si16)y1, (si16)w1, (si16)h1,
 				(folder->children[index[0]] != nullptr ? TREEMAP_FLAG_FOLDER : TREEMAP_FLAG_NONE));
 			if (folder->children[index[0]] != nullptr) {
-				ComputeLayoutInternal(x1 + 3, y1 + 12, w1 - 6, h1 - 15,
-					folder->children[index[0]], depth + 1, config, hmin, vmin, outNodes);
+				ComputeLayoutInternal(
+					x1 + metrics.border, y1 + metrics.headerHeight,
+					w1 - childPadX, h1 - childPadY,
+					folder->children[index[0]], depth + 1, config, metrics, hmin, vmin, outNodes);
 			}
 		} else {
 			// Sub-threshold region: emit a depth-colored placeholder block so
@@ -156,15 +183,17 @@ static void SizeFolders(
 
 	// Subdivide list2
 	if (numlist2 > 1 && w2 > hmin && h2 > vmin) {
-		SizeFolders(x2, y2, w2, h2, folder, index + numlist1, scratch, numlist2, depth, config, hmin, vmin, outNodes);
+		SizeFolders(x2, y2, w2, h2, folder, index + numlist1, scratch, numlist2, depth, config, metrics, hmin, vmin, outNodes);
 	} else if (numlist2 > 0) {
 		if (w2 > hmin && h2 > vmin) {
 			AddNode(outNodes, folder, index[numlist1],
 				depth, (si16)x2, (si16)y2, (si16)w2, (si16)h2,
 				(folder->children[index[numlist1]] != nullptr ? TREEMAP_FLAG_FOLDER : TREEMAP_FLAG_NONE));
 			if (folder->children[index[numlist1]] != nullptr) {
-				ComputeLayoutInternal(x2 + 3, y2 + 12, w2 - 6, h2 - 15,
-					folder->children[index[numlist1]], depth + 1, config, hmin, vmin, outNodes);
+				ComputeLayoutInternal(
+					x2 + metrics.border, y2 + metrics.headerHeight,
+					w2 - childPadX, h2 - childPadY,
+					folder->children[index[numlist1]], depth + 1, config, metrics, hmin, vmin, outNodes);
 			}
 		} else {
 			AddNode(outNodes, folder, (ui32)-1, depth, (si16)x2, (si16)y2, (si16)w2, (si16)h2, TREEMAP_FLAG_NONE);
@@ -177,6 +206,7 @@ static void ComputeLayoutInternal(
 	CFolder *folder,
 	int depth,
 	const TreemapConfig &config,
+	const TreemapMetrics &metrics,
 	int hmin, int vmin,
 	std::vector<TreemapNode> &outNodes)
 {
@@ -186,14 +216,16 @@ static void ComputeLayoutInternal(
 	for (unsigned int i = 0; i < folder->cur; i++) indices[i] = (int)i;
 
 	// The greedy split in SizeFolders assumes sizes in descending order.
-	// Finalized trees are already sorted, but live scan trees are in
-	// insertion order; stable_sort keeps finalized layouts unchanged.
-	std::stable_sort(indices.begin(), indices.end(), [folder](int a, int b) {
+	// Finalized trees are already sorted, so skip sorting when already ordered.
+	auto cmp = [folder](int a, int b) {
 		return folder->sizes[a] > folder->sizes[b];
-	});
+	};
+	if (!std::is_sorted(indices.begin(), indices.end(), cmp)) {
+		std::stable_sort(indices.begin(), indices.end(), cmp);
+	}
 
 	std::vector<int> scratch(folder->cur);
-	SizeFolders(x, y, w, h, folder, indices.data(), scratch.data(), (int)folder->cur, depth, config, hmin, vmin, outNodes);
+	SizeFolders(x, y, w, h, folder, indices.data(), scratch.data(), (int)folder->cur, depth, config, metrics, hmin, vmin, outNodes);
 }
 
 void TreemapEngine::ComputeLayout(
@@ -206,22 +238,28 @@ void TreemapEngine::ComputeLayout(
 	outNodes.clear();
 	if (root == nullptr || root->cur == 0 || w <= 0 || h <= 0) return;
 
+	const TreemapMetrics metrics = GetMetrics(config.dpi);
 	int hmin = 0, vmin = 0;
 	GetMinDimensions(config.density, config.dpi, hmin, vmin);
 
-	ComputeLayoutInternal(x, y, w, h, root, startDepth, config, hmin, vmin, outNodes);
+	ComputeLayoutInternal(x, y, w, h, root, startDepth, config, metrics, hmin, vmin, outNodes);
 }
 
 const TreemapNode* TreemapEngine::HitTestItem(
 	const std::vector<TreemapNode> &nodes,
-	int px, int py)
+	int px, int py,
+	int dpi)
 {
+	const TreemapMetrics metrics = GetMetrics(dpi);
 	const TreemapNode *best = nullptr;
 
 	for (const auto &cur : nodes) {
 		if (px > cur.x && py > cur.y && px < cur.x + cur.w && py < cur.y + cur.h) {
 			if (cur.IsFolder()) {
-				if (px < cur.x + 3 || py < cur.y + 12 || px > cur.x + cur.w - 3 || py > cur.y + cur.h - 3) {
+				if (px < cur.x + metrics.border
+					|| py < cur.y + metrics.headerHeight
+					|| px > cur.x + cur.w - metrics.border
+					|| py > cur.y + cur.h - metrics.border) {
 					best = &cur;
 					break;
 				}

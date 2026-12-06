@@ -26,24 +26,24 @@ LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
 // Dialog
 //
 
-IDD_ABOUT DIALOG DISCARDABLE  0, 0, 260, 190
+IDD_ABOUT DIALOG DISCARDABLE  0, 0, 260, 170
 STYLE DS_MODALFRAME | DS_SETFOREGROUND | DS_3DLOOK | WS_POPUP | WS_VISIBLE | 
     WS_CAPTION | WS_SYSMENU
 FONT 8, "MS Sans Serif"
 BEGIN
-    DEFPUSHBUTTON   "",IDOK,105,169,50,14
+    DEFPUSHBUTTON   "",IDOK,105,149,50,14
     ICON            ID_SPACEMONGER,IDC_STATIC,7,9,20,20
-    LTEXT           "SpaceMonger Version 1.4.4",IDC_STATIC,37,9,95,10
+    LTEXT           "SpaceMonger Version 1.4.5",IDC_STATIC,37,9,95,10
     LTEXT           "Copyright (C) 1998, 1999, 2000 by Sean Werkema",
                     IDC_STATIC,37,18,168,8
     LTEXT           "",IDC_STATIC_MAINTAINER,37,28,216,9
-    LTEXT           "",IDC_STATIC_DESCRIPTION,37,41,216,18
-    CONTROL         "",IDC_STATIC,"Static",SS_ETCHEDHORZ,37,63,216,1
-    LTEXT           "",IDC_STATIC_FREEWARE,37,70,216,10
-    LTEXT           "",IDC_STATIC_WARRANTY,37,83,216,38
-    PUSHBUTTON      "",IDC_PROJECT_WEBSITE,37,130,96,15,WS_TABSTOP
-    PUSHBUTTON      "",IDC_REPORT_BUG,139,130,96,15,WS_TABSTOP
-    CONTROL         "",IDC_STATIC,"Static",SS_ETCHEDHORZ,37,154,216,1
+
+    CONTROL         "",IDC_STATIC,"Static",SS_ETCHEDHORZ,37,43,216,1
+    LTEXT           "",IDC_STATIC_FREEWARE,37,50,216,10
+    LTEXT           "",IDC_STATIC_WARRANTY,37,63,216,38
+    PUSHBUTTON      "",IDC_PROJECT_WEBSITE,37,110,96,15,WS_TABSTOP
+    PUSHBUTTON      "",IDC_REPORT_BUG,139,110,96,15,WS_TABSTOP
+    CONTROL         "",IDC_STATIC,"Static",SS_ETCHEDHORZ,37,134,216,1
 END
 
 IDD_OPEN_DIALOG DIALOG DISCARDABLE  0, 0, 221, 170
@@ -65,16 +65,16 @@ EXSTYLE WS_EX_TOOLWINDOW
 FONT 8, "MS Sans Serif"
 BEGIN
     PUSHBUTTON      "",IDCANCEL,203,24,40,14
-    LTEXT           "",IDC_STATIC_FILESFOUND,103,21,66,8
-    LTEXT           "",IDC_STATIC_FOLDERSFOUND,103,30,66,8
-    LTEXT           "",IDC_PATH,7,4,236,9
-    LTEXT           "0",IDC_FILES,171,21,30,8
-    LTEXT           "0",IDC_FOLDERS,171,30,30,8
+    LTEXT           "",IDC_STATIC_FILESFOUND,96,21,64,8
+    LTEXT           "",IDC_STATIC_FOLDERSFOUND,96,30,64,8
+    LTEXT           "",IDC_PATH,7,4,236,9,SS_PATHELLIPSIS
+    LTEXT           "0",IDC_FILES,162,21,38,8
+    LTEXT           "0",IDC_FOLDERS,162,30,38,8
     CONTROL         "",IDC_LOAD_PROGRESS,"msctls_progress32",WS_BORDER,7,44,
                     236,6
 END
 
-IDD_SETTINGS DIALOG DISCARDABLE  0, 0, 280, 213
+IDD_SETTINGS DIALOG DISCARDABLE  0, 0, 280, 231
 STYLE DS_MODALFRAME | DS_SETFOREGROUND | DS_3DLOOK | WS_POPUP | WS_VISIBLE | 
     WS_CAPTION | WS_SYSMENU
 FONT 8, "MS Sans Serif"
@@ -117,8 +117,11 @@ BEGIN
                     144,160,120,10
     CONTROL         "",IDC_SAVE_POS,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,
                     144,171,120,10
-    PUSHBUTTON      "",IDCANCEL,86,194,50,14,WS_GROUP
-    DEFPUSHBUTTON   "",IDOK,142,194,50,14
+    LTEXT           "",IDC_STATIC_UI_SCALE,24,188,60,8
+    COMBOBOX        IDC_UI_SCALE,86,185,96,85,CBS_DROPDOWNLIST | WS_VSCROLL |
+                    WS_TABSTOP
+    PUSHBUTTON      "",IDCANCEL,86,212,50,14,WS_GROUP
+    DEFPUSHBUTTON   "",IDOK,142,212,50,14
     LTEXT           "",IDC_STATIC_DENSITY,14,20,27,8
     LTEXT           "",IDC_STATIC_FILES,160,43,30,8
     LTEXT           "",IDC_STATIC_BIAS,14,55,24,8
@@ -131,7 +134,7 @@ BEGIN
     GROUPBOX        "",IDC_STATIC_LAYOUT,7,4,139,68
     GROUPBOX        "",IDC_STATIC_DISPLAYCOLORS,153,29,120,43
     GROUPBOX        "",IDC_STATIC_TOOLTIPS,7,74,266,73
-    GROUPBOX        "",IDC_STATIC_MISCOPTIONS,6,149,267,38
+    GROUPBOX        "",IDC_STATIC_MISCOPTIONS,6,149,267,56
     LTEXT           "",IDC_STATIC_NAMETIP1,30,98,28,8
     LTEXT           "",IDC_STATIC_NAMETIP2,89,98,25,8
 END
@@ -282,6 +285,7 @@ IDB_SCAN3               BITMAP  DISCARDABLE     "res\\scan3.bmp"
 IDB_SCAN4               BITMAP  DISCARDABLE     "res\\scan4.bmp"
 IDR_TOOLBAR_EN          BITMAP  DISCARDABLE     "res\\toolbar_en.bmp"
 IDR_TOOLBAR_FR          BITMAP  DISCARDABLE     "res\\toolbar_fr.bmp"
+IDB_TOOLBAR_ICONS       BITMAP  DISCARDABLE     "res\\toolbar_icons.bmp"
 
 #ifndef _MAC
 /////////////////////////////////////////////////////////////////////////////
@@ -290,8 +294,8 @@ IDR_TOOLBAR_FR          BITMAP  DISCARDABLE     "res\\toolbar_fr.bmp"
 //
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 1,4,4,0
- PRODUCTVERSION 1,4,4,0
+ FILEVERSION 1,4,5,0
+ PRODUCTVERSION 1,4,5,0
  FILEFLAGSMASK 0x3fL
 #ifdef _DEBUG
  FILEFLAGS 0x1L
@@ -309,14 +313,14 @@ BEGIN
             VALUE "Comments", "Visit https://andedammen.dk/spacemonger for the latest version\0"
             VALUE "CompanyName", "65 Systems\0"
             VALUE "FileDescription", "SpaceMonger Program File\0"
-            VALUE "FileVersion", "1, 4, 4, 0\0"
+            VALUE "FileVersion", "1, 4, 5, 0\0"
             VALUE "InternalName", "SpaceMonger\0"
             VALUE "LegalCopyright", "Copyright (C) 1997-2000 Sean Werkema, (C) 2026 Johnny J. Andersen\0"
             VALUE "LegalTrademarks", "\0"
             VALUE "OriginalFilename", "SpaceMonger.exe\0"
             VALUE "PrivateBuild", "\0"
             VALUE "ProductName", "SpaceMonger\0"
-            VALUE "ProductVersion", "1, 4, 4, 0\0"
+            VALUE "ProductVersion", "1, 4, 5, 0\0"
             VALUE "SpecialBuild", "\0"
         END
     END

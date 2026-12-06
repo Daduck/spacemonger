@@ -17,6 +17,7 @@
 #define IDB_BITMAP1                     123
 #define IDR_TOOLBAR_EN                  200
 #define IDR_TOOLBAR_FR                  201
+#define IDB_TOOLBAR_ICONS               202
 #define IDC_DRIVE_LIST                  1000
 #define IDC_PATH                        1001
 #define IDC_FILES                       1002
@@ -86,6 +87,8 @@
 #define IDC_SCAN_DETAILS_SUMMARY        1049
 #define IDC_SCAN_DETAILS_LIST           1050
 #define IDC_SCAN_DETAILS_COPY           1051
+#define IDC_STATIC_UI_SCALE             1052
+#define IDC_UI_SCALE                    1053
 #define ID_FILE_REFRESH                 40002
 #define ID_VIEW_FREE                    40003
 #define ID_VIEW_ZOOM_IN                 40004
@@ -102,7 +105,7 @@
 #ifndef APSTUDIO_READONLY_SYMBOLS
 #define _APS_NEXT_RESOURCE_VALUE        124
 #define _APS_NEXT_COMMAND_VALUE         40019
-#define _APS_NEXT_CONTROL_VALUE         1052
+#define _APS_NEXT_CONTROL_VALUE         1054
 #define _APS_NEXT_SYMED_VALUE           101
 #endif
 #endif

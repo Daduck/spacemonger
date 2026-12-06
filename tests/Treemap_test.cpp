@@ -486,6 +486,49 @@ static int test_unsorted_input_matches_finalized_layout()
 	return 1;
 }
 
+static int test_high_dpi_metrics_and_hit_testing()
+{
+	TreemapMetrics m96 = TreemapEngine::GetMetrics(96);
+	CHECK(m96.frameThickness == 1 && m96.border == 3 && m96.headerHeight == 12);
+
+	TreemapMetrics m144 = TreemapEngine::GetMetrics(144);
+	CHECK(m144.border > m96.border && m144.headerHeight > m96.headerHeight);
+	CHECK(m144.lineHeight == 18 && m144.detailMinW == 72 && m144.detailMinH == 54);
+
+	TreemapMetrics m192 = TreemapEngine::GetMetrics(192);
+	CHECK(m192.frameThickness == 2 && m192.border == 6 && m192.headerHeight == 24);
+	CHECK(m192.lineHeight == 24 && m192.detailMinW == 96 && m192.detailMinH == 72);
+
+	CStringArena arena;
+	CFolder *subFolder = new CFolder;
+	subFolder->AddFileWithArena(arena, L"inner.dat", 9, 500, 500, 0);
+
+	CFolder root;
+	root.AddFolderWithArena(arena, L"HiDpiDir", 8, subFolder, 0);
+	root.Finalize();
+
+	std::vector<TreemapNode> nodes;
+	TreemapConfig config;
+	config.dpi = 192;
+	TreemapEngine::ComputeLayout(0, 0, 1600, 1200, &root, 0, config, nodes);
+
+	CHECK(nodes.size() == 2);
+	CHECK(nodes[1].x == m192.border && nodes[1].y == m192.headerHeight);
+	CHECK(nodes[1].w == 1600 - 2 * m192.border);
+	CHECK(nodes[1].h == 1200 - m192.headerHeight - m192.border);
+
+	// At y=18 (inside 24px 192-DPI header, below 12px 96-DPI header), 192-DPI
+	// hit-test must select the folder header, not the child file.
+	const TreemapNode *hit = TreemapEngine::HitTestItem(nodes, 40, 18, 192);
+	CHECK(hit != nullptr && hit->IsFolder());
+
+	// Inside child content area selects inner.dat
+	hit = TreemapEngine::HitTestItem(nodes, 40, 40, 192);
+	CHECK(hit != nullptr && !hit->IsFolder());
+
+	return 1;
+}
+
 int main()
 {
 	if (!test_null_and_empty_folder()) return 1;
@@ -502,6 +545,7 @@ int main()
 	if (!test_extreme_bias_and_density_filtering()) return 1;
 	if (!test_subthreshold_placeholder_depth_and_bounds()) return 1;
 	if (!test_unsorted_input_matches_finalized_layout()) return 1;
+	if (!test_high_dpi_metrics_and_hit_testing()) return 1;
 
 	printf("Treemap_test passed successfully.\n");
 	return 0;

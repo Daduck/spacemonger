@@ -23,16 +23,23 @@ static const wchar_t *attribnames[] = {
 	L"Lire-Seulement", L"Reparse-Pt", L"Clairsemé", L"Système", L"Temp",
 };
 
+static const wchar_t *uiscalenames[] = {
+	L"100% (Par défaut)", L"110%", L"125%", L"150%", L"175%",
+};
+
 Lang LangFr = {
 	IDR_TOOLBAR_FR,
+	{
+		L"Ouvrir", L"Rouvrir", L"Voir Tout", L"Vromb", L"Démar",
+		L"Espace Libre", L"Exéc", L"Effacer", L"Config", L"De SM"
+	},
 	L"De SpaceMonger",
 	L"CE PROGRAMME EST FREEWARE.",
 	L"«You may distribute this program freely.  Because this program is"
 		L" free, the author cannot and will not assume responsibility"
 		L" for this program's behavior.  There are no warranties of any"
 		L" kind, expressed or implied, on this product.»",
-	L"Une continuation indépendante du SpaceMonger classique.",
-	L"Mainteneur actuel : Johnny J. Andersen (Anderki.dk)",
+	L"Modernisé par : Johnny J. Andersen (Anderki.dk)",
 	L"Site &Web du projet",
 	L"Signaler un &bogue",
 	L"SpaceMonger n'a pas pu ouvrir cette adresse :\n%s",
@@ -66,4 +73,6 @@ Lang LangFr = {
 	L"%llu dossiers ont été ignorés ; %llu chemins sont affichés.",
 	L"Copier les chemins",
 	L"Indisponible (estimation)",
+	L"Échelle UI :",
+	uiscalenames,
 };

@@ -46,9 +46,11 @@ public:
 	virtual void OnCancel(void);
 
 protected:
+	CRect GetAnimationRect(void) const;
 	void DrawScanAnimation(ui32 frame);
 
 	//{{AFX_MSG(CFolderDialog)
+	afx_msg void OnPaint();
 	//}}AFX_MSG
 	DECLARE_MESSAGE_MAP()
 
@@ -57,6 +59,7 @@ public:
 
 protected:
 	ui32 cur_frame;
+	ui32 m_displayFrame;
 };
 
 #endif // _AFX

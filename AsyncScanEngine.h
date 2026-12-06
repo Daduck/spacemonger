@@ -91,6 +91,7 @@ public:
 	);
 #ifdef ASYNC_SCAN_BENCHMARK
 	unsigned int GetBenchmarkWorkerCount() const { return m_numThreads; }
+	ui64 GetWorkerMutationAcquisitionCount() const;
 	TreeLockMetricSnapshot GetWorkerMutationLockMetrics() const;
 	TreeLockMetricSnapshot GetLayoutLockMetrics() const;
 #endif
@@ -167,6 +168,7 @@ private:
 	};
 	std::vector<BenchmarkLockMetrics> m_workerMutationMetrics;
 	std::vector<ui64> m_workerMutationSequences;
+	std::vector<ui64> m_workerMutationTotalCounts;
 	BenchmarkLockMetrics m_layoutMetrics;
 #endif
 
