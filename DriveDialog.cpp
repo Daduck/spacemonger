@@ -84,6 +84,16 @@ BOOL CDriveDialog::OnInitDialog()
 	int size = SM_ScaleForDpi(32, SM_GetWindowDpi(m_hWnd));
 	// The list control owns the image list (no LVS_SHAREIMAGELISTS).
 	HIMAGELIST images = ImageList_Create(size, size, ILC_COLOR32 | ILC_MASK, 0, 26);
+	// Populate index 0 before inserting any rows. Shell lookups can take
+	// time or return only a display name, especially on network drives.
+	int fallback = I_IMAGENONE;
+	SHSTOCKICONINFO stock{};
+	stock.cbSize = sizeof(stock);
+	if (images && SUCCEEDED(SHGetStockIconInfo(SIID_DRIVEFIXED, SHGSI_ICON | SHGSI_LARGEICON, &stock))) {
+		int image = ImageList_AddIcon(images, stock.hIcon);
+		if (image >= 0) fallback = image;
+		DestroyIcon(stock.hIcon);
+	}
 	ListView_SetImageList(list->m_hWnd, images, LVSIL_NORMAL);
 
 	DWORD drives = GetLogicalDrives();
@@ -91,7 +101,7 @@ BOOL CDriveDialog::OnInitDialog()
 		if (!(drives & (1u << i))) continue;
 		auto drive = std::make_shared<DriveLookup>();
 		drive->path[0] = (wchar_t)(L'A' + i);
-		int row = list->InsertItem(list->GetItemCount(), drive->path);
+		int row = list->InsertItem(list->GetItemCount(), drive->path, fallback);
 		if (row < 0) continue;
 		list->SetItemData(row, i);
 		auto context = new std::shared_ptr<DriveLookup>(drive);
@@ -120,6 +130,7 @@ void CDriveDialog::OnTimer(UINT_PTR id)
 			if (icon >= 0) list->SetItem(row, 0, LVIF_IMAGE, nullptr, icon, 0, 0, 0);
 		}
 		if (drive.info.szDisplayName[0]) list->SetItemText(row, 0, drive.info.szDisplayName);
+		list->RedrawItems(row, row);
 		lookups[i].reset();
 	}
 	if (!pending) KillTimer(id);

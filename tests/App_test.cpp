@@ -61,6 +61,41 @@ public:
 	}
 };
 
+static void CheckDriveIcon(CListCtrl* list, int row)
+{
+	auto images = ListView_GetImageList(list->m_hWnd, LVSIL_NORMAL);
+	LVITEM item{};
+	item.mask = LVIF_IMAGE;
+	item.iItem = row;
+	EXPECT(list->GetItem(&item));
+	int count = ImageList_GetImageCount(images);
+	EXPECT(item.iImage >= 0 && item.iImage < count);
+
+	// Check what the list actually paints, including the first image at index 0.
+	CRect bounds, icon;
+	list->EnsureVisible(row, FALSE);
+	list->GetClientRect(&bounds);
+	if (!list->GetItemRect(row, &icon, LVIR_ICON) || !icon.IntersectRect(icon, bounds)) {
+		EXPECT(false);
+		return;
+	}
+	CClientDC dc(list);
+	CDC buffer;
+	CBitmap bitmap;
+	buffer.CreateCompatibleDC(&dc);
+	bitmap.CreateCompatibleBitmap(&dc, bounds.Width(), bounds.Height());
+	auto old = buffer.SelectObject(&bitmap);
+	buffer.FillSolidRect(bounds, GetSysColor(COLOR_WINDOW));
+	list->SendMessage(WM_PRINTCLIENT, (WPARAM)buffer.GetSafeHdc(), PRF_CLIENT | PRF_ERASEBKGND);
+	auto background = buffer.GetPixel(icon.left, icon.top);
+	int pixels = 0;
+	for (int y = icon.top; y < icon.bottom; ++y)
+		for (int x = icon.left; x < icon.right; ++x)
+			if (buffer.GetPixel(x, y) != background) ++pixels;
+	EXPECT(pixels > 10);
+	buffer.SelectObject(old);
+}
+
 class DriveProbe : public CDriveDialog {
 public:
 	int expected = -2;
@@ -78,6 +113,7 @@ public:
 			EXPECT(list->GetItemText(i, 0) == label);
 		}
 		EXPECT(drives == 0);
+		CheckDriveIcon(list, 0);
 		// Let the system drive finish, without requiring network drives to respond.
 		wchar_t windows[MAX_PATH]{};
 		GetWindowsDirectoryW(windows, MAX_PATH);
@@ -88,6 +124,8 @@ public:
 				OnTimer(1);
 			}
 			EXPECT(!lookups[system]);
+			for (int i = 0; i < list->GetItemCount(); ++i)
+				if (list->GetItemData(i) == (DWORD_PTR)system) CheckDriveIcon(list, i);
 		}
 		list->SetItemState(0, LVIS_SELECTED, LVIS_SELECTED);
 		expected = (int)list->GetItemData(0);
