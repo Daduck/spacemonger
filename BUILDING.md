@@ -57,21 +57,30 @@ Open the folder and select your desired CMake configure preset (`vs2022-x64`, `v
 
 CMake explicitly requires C++17 and builds the MFC application as Unicode
 (`UNICODE` and `_UNICODE`) with static MFC and the static runtime. CI builds
-Debug and Release for Win32, x64, and ARM64, and runs the twelve CTest
-executables on Win32 and x64. ARM64 tests require a compatible runtime and are
-not currently executed by CI.
+Debug and Release for Win32, x64, and ARM64. Each Win32 and x64 configuration
+runs 24 CTest cases. ARM64 has build and manifest coverage only.
+
+Seven integration cases use the MFC application sources, dialogs and resources
+in a separate console executable. They exercise nested deletion accounting,
+selection and menu state, deletion confirmation, language changes, 64-bit
+counts, cancellation, successful rescans and drive discovery. Dialogs may
+appear briefly. The deletion tests inject the shell result and never submit
+a shell delete. The scan test creates and removes its own temporary file.
+Run just the integration cases with `ctest --preset vs2022-x64-debug -L integration`.
 
 Scanner regression tests create temporary directories, including a Unicode-named
 folder and files checked for exact names, and an access-denied fixture whose
 permissions are restored before cleanup. They cover missing and empty roots,
-partial scans, cancellation, snapshot lifetime, and allocation failure.
+partial scans, cancellation and snapshot lifetime. Separate fault-injection
+cases exercise startup allocations, worker failure and final sorting. Each
+checks that the same engine can start another scan after failure.
 Run with a bounded timeout when investigating hangs:
 
 ```powershell
 ctest --preset vs2022-x64-debug --timeout 60
 ```
 
-The tests never load the application's embedded manifest, so CI also runs a
+CI checks the actual distribution executable separately with a
 smoke test that rejects duplicate manifest settings and checks that
 SpaceMonger.exe starts (ARM64: manifest check only). Run it locally with:
 

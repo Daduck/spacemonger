@@ -12,23 +12,9 @@ wchar_t *SM_ArenaWcsDup(CStringArena& arena, const wchar_t *string, int stringle
 	wchar_t *newstr = arena.Allocate(stringlen + 1);
 	if (newstr == NULL) return NULL;
 
-	wchar_t *src;
-	wchar_t c;
-	BOOL allupper = 1;
-	src = newstr;
-	while (stringlen--) {
-		c = *src++ = *string++;
-		if (c >= L'a' && c <= L'z') allupper = 0;
-	}
-	*src = L'\0';
-	if (allupper && src != newstr) {
-		src = newstr + 1;
-		while ((c = *src) != L'\0') {
-			if (c >= L'A' && c <= L'Z') *src += 32;
-			src++;
-		}
-	}
-
+	// These names are used for shell operations as well as display.
+	wmemcpy(newstr, string, stringlen);
+	newstr[stringlen] = L'\0';
 	return newstr;
 }
 
@@ -255,8 +241,48 @@ update_parent_indexes:
 	}
 }
 
-void CFolder::DelFile(unsigned int index)
+static void CountDescendants(const CFolder& folder, CFolder::Removed& removed)
 {
+	++removed.folders;
+	for (unsigned i = 0; i < folder.cur; ++i) {
+		if (folder.children[i]) CountDescendants(*folder.children[i], removed);
+		else ++removed.files;
+	}
+}
+
+CFolder::Removed CFolder::DelFile(unsigned int index)
+{
+	Removed removed;
+	if (index >= cur || names[index][0] == L'<' || names[index][0] == L'|') return removed;
+
+	removed.bytes = sizes[index];
+	if (children[index]) {
+		CountDescendants(*children[index], removed);
+		delete children[index];
+		size_children -= removed.bytes;
+	} else {
+		removed.files = 1;
+		size_self -= removed.bytes;
+	}
+
+	for (CFolder* child = this; child->parent; child = child->parent) {
+		CFolder* ancestor = child->parent;
+		ancestor->size_children -= removed.bytes;
+		ancestor->sizes[child->parentindex] = child->SizeTotal();
+		ancestor->actualsizes[child->parentindex] = child->SizeTotal();
+	}
+
+	--cur;
+	for (unsigned i = index; i < cur; ++i) {
+		names[i] = names[i+1];
+		children[i] = children[i+1];
+		sizes[i] = sizes[i+1];
+		actualsizes[i] = actualsizes[i+1];
+		times[i] = times[i+1];
+		if (children[i]) children[i]->parentindex = i;
+	}
+	children[cur] = nullptr;
+	return removed;
 }
 
 void CFolder::RenameFile(unsigned int index, const wchar_t *name)

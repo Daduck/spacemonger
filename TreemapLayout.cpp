@@ -99,7 +99,7 @@ static void SizeFolders(
 
 	int numlist1 = 0, numlist2 = 0, largest;
 	int list2_back = numindices;
-	si64 list1sum = 0, list2sum = 0, bignum;
+	ui64 list1sum = 0, list2sum = 0, bignum;
 	int x1, y1, w1, h1;
 	int x2, y2, w2, h2;
 	int split;
@@ -108,7 +108,7 @@ static void SizeFolders(
 	// in descending order. Overall, this is a greedy algorithm,
 	// so it should produce fairly good results.
 	for (largest = 0; largest < numindices; largest++) {
-		bignum = (si64)folder->sizes[index[largest]];
+		bignum = folder->sizes[index[largest]];
 		if (folder->names[index[largest]] != nullptr
 			&& folder->names[index[largest]][0] == L'<'
 			&& !config.showFreeSpace) {
@@ -127,7 +127,7 @@ static void SizeFolders(
 	}
 
 	// Don't bother if the files have no space
-	if (list1sum + list2sum <= 0) {
+	if (!list1sum && !list2sum) {
 		return;
 	}
 
@@ -147,12 +147,14 @@ static void SizeFolders(
 		hbias = -config.bias + 8;
 	}
 
+	// Convert before multiplying by pixels to avoid overflow on large volumes.
+	const double total = (double)list1sum + list2sum;
 	if (((w * wbias) / 8) > ((h * hbias) / 8)) {
-		split = (int)(((si64)w * list1sum) / (list1sum + list2sum));
+		split = (int)((double)w * list1sum / total);
 		x1 = x; y1 = y; w1 = split; h1 = h;
 		x2 = x + split; y2 = y; w2 = w - split; h2 = h;
 	} else {
-		split = (int)(((si64)h * list1sum) / (list1sum + list2sum));
+		split = (int)((double)h * list1sum / total);
 		x1 = x; y1 = y; w1 = w; h1 = split;
 		x2 = x; y2 = y + split; w2 = w; h2 = h - split;
 	}

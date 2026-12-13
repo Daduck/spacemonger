@@ -1,5 +1,13 @@
 # About dialog refresh
 
+> **Implementation status (2026-12-13)**
+>
+> The About dialog uses Unicode resources and English and French language
+> tables compiled with UTF-8. The nine tests and screenshots below describe
+> the September build. See [current validation coverage](../../../BUILDING.md#validation-coverage)
+> for the current suite. The revised French text still needs a visual check.
+> The original record follows for historical context.
+
 Approved on 2026-09-15 in response to feedback that this fork still sends bug
 reports to the original author.
 

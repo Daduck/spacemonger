@@ -35,7 +35,10 @@ public:
 	BOOL AddPreAllocatedFile(wchar_t *arenaName, ui64 size, ui64 actual_size, ui64 time);
 	BOOL AddPreAllocatedFolder(wchar_t *arenaName, CFolder *folder, ui64 time);
 	void Finalize(void);
-	void DelFile(unsigned int index);
+	struct Removed {
+		ui64 bytes = 0, files = 0, folders = 0;
+	};
+	Removed DelFile(unsigned int index);
 	void RenameFile(unsigned int index, const wchar_t *name);
 	unsigned int FindFile(const wchar_t *name);
 	inline ui64 SizeFiles() const { return size_self; }

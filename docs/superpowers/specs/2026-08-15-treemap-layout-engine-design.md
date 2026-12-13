@@ -1,9 +1,13 @@
 # Treemap Layout Engine Pure Module Extraction Design
 
-> **Implementation status (2026-09-08):** Completed. The extraction description
-> below records the pre-extraction design. TreemapLayout now owns layout and
-> hit testing; CFolderView handles drawing. CMake explicitly selects C++17.
-
+> **Implementation status (2026-12-13)**
+>
+> The C++17 TreemapEngine handles layout and hit testing. CFolderView
+> draws the result and clears stale selection when the layout changes.
+> The engine sorts local indices as needed, so appending free space or
+> unavailable space requires no second recursive sort. Treemap_test
+> covers large-volume splits and App_resize checks selection and menus.
+> The original record follows for historical context.
 
 **Author:** Antigravity  
 **Date:** 2026-08-15  

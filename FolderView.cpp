@@ -354,34 +354,20 @@ void CFolderView::OnMouseMove(UINT nFlags, CPoint point)
 	}
 }
 
-static void PrintFileSize(CString &string, ui64 size)
+CString FormatDiskSize(ui64 size)
 {
-	CString sizestring;
-	ui32 displayfull, displayfractional;
-	const wchar_t *displaytype;
-
-	if (size < (ui64)(1024)) {
-		displayfull = (ui32)size;
-		displayfractional = 0;
-		displaytype = CurLang->bytes;
+	const wchar_t* units[] = {CurLang->bytes, CurLang->kb, CurLang->mb,
+		CurLang->gb, CurLang->tb, CurLang->pb};
+	ui64 divisor = 1;
+	size_t unit = 0;
+	while (unit + 1 < _countof(units) && size / divisor >= 1024) {
+		divisor *= 1024;
+		++unit;
 	}
-	else if (size < (ui64)(1024*1024)) {
-		displayfull = (ui32)(size / (ui64)(1024));
-		displayfractional = (ui32)(10 * (size % (ui64)(1024)) / (ui64)(1024));
-		displaytype = CurLang->kb;
-	}
-	else if (size < (ui64)(1024*1024*1024)) {
-		displayfull = (ui32)(size / (ui64)(1024*1024));
-		displayfractional = (ui32)(10 * (size % (ui64)(1024*1024)) / (ui64)(1024*1024));
-		displaytype = CurLang->mb;
-	}
-	else {
-		displayfull = (ui32)(size / (ui64)(1024*1024*1024));
-		displayfractional = (ui32)(10 * (size % (ui64)(1024*1024*1024)) / (ui64)(1024*1024*1024));
-		displaytype = CurLang->gb;
-	}
-	sizestring.Format(CurLang->size_format, displayfull, displayfractional, displaytype);
-	string += sizestring;
+	CString formatted;
+	formatted.Format(CurLang->size_format, (ui32)(size / divisor),
+		(ui32)((size % divisor) * 10 / divisor), units[unit]);
+	return formatted;
 }
 
 static void PrintDate(CString &string, ui64 time)
@@ -428,8 +414,15 @@ void CFolderView::SetupInfoTip(const TreemapNode *cur)
 		string += cur->source->names[cur->index];
 	if (theApp.m_settings.infotip_flags & (TIP_NAME|TIP_PATH))
 		string += '\n';
-	if (theApp.m_settings.infotip_flags & TIP_SIZE)
-		PrintFileSize(string, cur->source->actualsizes[cur->index]);
+	if (theApp.m_settings.infotip_flags & TIP_SIZE) {
+		if (!cur->IsFolder()) {
+			string += CurLang->logical_size;
+			string += FormatDiskSize(cur->source->actualsizes[cur->index]);
+			string += L"\n";
+		}
+		string += CurLang->disk_size;
+		string += FormatDiskSize(cur->source->sizes[cur->index]);
+	}
 	if (theApp.m_settings.infotip_flags & TIP_ATTRIB) {
 		if ((theApp.m_settings.infotip_flags & TIP_SIZE)
 			&& info.dwFileAttributes != 0) string += L"  /  ";
@@ -546,6 +539,27 @@ static void AddMenuEntry(HMENU menu, UINT cmd = 0, const wchar_t *string = NULL,
 	::InsertMenuItem(menu, GetMenuItemCount(menu), TRUE, &mii);
 }
 
+HMENU CFolderView::CreateItemMenu()
+{
+	const auto* cur = selected;
+	CSpaceMonger *app = (CSpaceMonger *)AfxGetApp();
+	HMENU menu = ::CreatePopupMenu();
+	::AddMenuEntry(menu, ID_VIEW_ZOOM_IN, CurLang->zoomin, 0, !IsSelectedAFolder(), (cur != NULL) && (cur->flags & 1) != 0);
+	::AddMenuEntry(menu, ID_VIEW_ZOOM_OUT, CurLang->zoomout, 0, IsZoomFull(), 0);
+	::AddMenuEntry(menu, ID_VIEW_ZOOM_FULL, CurLang->zoomfull, 0, IsZoomFull(), 0);
+	::AddMenuEntry(menu);
+	::AddMenuEntry(menu, ID_FILE_RUN, CurLang->run, 0, cur == NULL, (cur != NULL) && (cur->flags & 1) == 0);
+	::AddMenuEntry(menu, ID_FILE_DELETE, CurLang->del, 0,
+		!SM_CanDeleteSelection(app->m_settings.disable_delete, cur != NULL), 0);
+	::AddMenuEntry(menu);
+	::AddMenuEntry(menu, ID_FILE_OPEN, CurLang->opendrive, 0, 0, 0);
+	::AddMenuEntry(menu, ID_FILE_REFRESH, CurLang->rescandrive, 0, !IsAnythingOpen(), 0);
+	::AddMenuEntry(menu, ID_VIEW_FREE, CurLang->showfreespace, showfreespace, !IsAnythingOpen(), 0);
+	::AddMenuEntry(menu);
+	::AddMenuEntry(menu, ID_FILE_PROPERTIES, CurLang->properties, 0, cur == NULL, 0);
+	return menu;
+}
+
 void CFolderView::OnRButtonUp(UINT flags, CPoint point)
 {
 	const TreemapNode *cur = GetDisplayFolderFromPoint(point);
@@ -557,21 +571,7 @@ void CFolderView::OnRButtonUp(UINT flags, CPoint point)
 	m_infotipwnd.EnableWindow(0);
 	m_nametipwnd.EnableWindow(0);
 
-	CSpaceMonger *app = (CSpaceMonger *)AfxGetApp();
-	HMENU menu = ::CreatePopupMenu();
-	::AddMenuEntry(menu, ID_VIEW_ZOOM_IN, CurLang->zoomin, 0, cur == NULL, (cur != NULL) && (cur->flags & 1) != 0);
-	::AddMenuEntry(menu, ID_VIEW_ZOOM_OUT, CurLang->zoomout, 0, cur == NULL, 0);
-	::AddMenuEntry(menu, ID_VIEW_ZOOM_FULL, CurLang->zoomfull, 0, cur == NULL, 0);
-	::AddMenuEntry(menu);
-	::AddMenuEntry(menu, ID_FILE_RUN, CurLang->run, 0, cur == NULL, (cur != NULL) && (cur->flags & 1) == 0);
-	::AddMenuEntry(menu, ID_FILE_DELETE, CurLang->del, 0,
-		!SM_CanDeleteSelection(app->m_settings.disable_delete, cur != NULL), 0);
-	::AddMenuEntry(menu);
-	::AddMenuEntry(menu, ID_FILE_OPEN, CurLang->opendrive, 0, 0, 0);
-	::AddMenuEntry(menu, ID_FILE_REFRESH, CurLang->rescandrive, 0, 0, 0);
-	::AddMenuEntry(menu, ID_VIEW_FREE, CurLang->showfreespace, showfreespace, 0, 0);
-	::AddMenuEntry(menu);
-	::AddMenuEntry(menu, ID_FILE_PROPERTIES, CurLang->properties, 0, 0, 0);
+	HMENU menu = CreateItemMenu();
 	::TrackPopupMenuEx(menu, TPM_LEFTALIGN|TPM_LEFTBUTTON|TPM_RIGHTBUTTON,
 		point.x, point.y, theApp.m_mainframe->m_hWnd, NULL);
 	::DestroyMenu(menu);
@@ -592,43 +592,23 @@ void CFolderView::SelectFolder(const TreemapNode *cur)
 	UpdateTitleBar();
 }
 
+static ui32 PercentTenths(ui64 size, ui64 total)
+{
+	if (!total) return 0;
+	if (size <= (~(ui64)0) / 1000)
+		return (ui32)(std::min)(size * 1000 / total, (ui64)MAXDWORD);
+	return (ui32)(std::min)(1000.0 * size / total, (double)MAXDWORD);
+}
+
 static CString GetSizeString(ui64 size, ui64 totalspace, BOOL percent)
 {
 	CString result;
-
-	if (totalspace == 0) totalspace = (ui64)(-1);
-
 	if (percent) {
-		size = (size * (ui64)1000) / totalspace;
-		result.Format(CurLang->percent_format, (ui32)size / 10, (ui32)size % 10);
+		ui32 tenths = PercentTenths(size, totalspace);
+		result.Format(CurLang->percent_format, tenths / 10, tenths % 10);
+	} else {
+		result = FormatDiskSize(size);
 	}
-	else {
-		ui32 displayfull, displayfractional;
-		const wchar_t *displaytype;
-
-		if (size < (ui64)(1024)) {
-			displayfull = (ui32)size;
-			displayfractional = 0;
-			displaytype = CurLang->bytes;
-		}
-		else if (size < (ui64)(1024*1024)) {
-			displayfull = (ui32)(size / (ui64)(1024));
-			displayfractional = (ui32)(10 * (size % (ui64)(1024)) / (ui64)(1024));
-			displaytype = CurLang->kb;
-		}
-		else if (size < (ui64)(1024*1024*1024)) {
-			displayfull = (ui32)(size / (ui64)(1024*1024));
-			displayfractional = (ui32)(10 * (size % (ui64)(1024*1024)) / (ui64)(1024*1024));
-			displaytype = CurLang->mb;
-		}
-		else {
-			displayfull = (ui32)(size / (ui64)(1024*1024*1024));
-			displayfractional = (ui32)(10 * (size % (ui64)(1024*1024*1024)) / (ui64)(1024*1024*1024));
-			displaytype = CurLang->gb;
-		}
-		result.Format(CurLang->size_format, displayfull, displayfractional, displaytype);
-	}
-
 	return result;
 }
 
@@ -863,7 +843,7 @@ void CFolderView::MinimalDrawDisplayFolder(CDC *pDC, const TreemapNode *cur, BOO
 				CString string;
 				ui64 ts = ft->totalspace;
 				if (ts <= 1) ts = 1;
-				si32 freepercent = (si32)(ft->freespace * (ui64)1000 / ts);
+				si32 freepercent = (si32)PercentTenths(ft->freespace, ts);
 				string.Format(CurLang->freespace_format, freepercent / 10, freepercent % 10);
 				::GetTextExtentPoint32W(hdc, string.GetString(), string.GetLength(), &size);
 				if (size.cx > w - padX) tx = x + padX;
@@ -873,10 +853,10 @@ void CFolderView::MinimalDrawDisplayFolder(CDC *pDC, const TreemapNode *cur, BOO
 				string = GetSizeString(ft->freespace, ft->totalspace, 0) + L" " + CurLang->free;
 				::ExtTextOutW(hdc, tx, ty - lh / 2, ETO_CLIPPED, &clipRect, string.GetString(), (UINT)string.GetLength(), NULL);
 
-				string.Format(L"%s  %u", CurLang->files_total, ft->numfiles);
+				string.Format(L"%s  %llu", CurLang->files_total, ft->numfiles);
 				::ExtTextOutW(hdc, tx, ty + lh / 2, ETO_CLIPPED, &clipRect, string.GetString(), (UINT)string.GetLength(), NULL);
 
-				string.Format(L"%s  %u", CurLang->folders_total, ft->numfolders);
+				string.Format(L"%s  %llu", CurLang->folders_total, ft->numfolders);
 				::ExtTextOutW(hdc, tx, ty + (lh * 3) / 2, ETO_CLIPPED, &clipRect, string.GetString(), (UINT)string.GetLength(), NULL);
 			}
 		}
@@ -909,10 +889,8 @@ void CFolderView::MinimalDrawDisplayFolder(CDC *pDC, const TreemapNode *cur, BOO
 			if (!(cur->flags & 1) && h >= m_metrics.detailMinH && w >= m_metrics.detailMinW
 				&& cur->source != NULL && cur->index != (ui32)-1) {
 				// Enough room (probably) for the date and file size
-				CString string;
+				CString string = FormatDiskSize(cur->source->actualsizes[cur->index]);
 				CSize textSize;
-				string.Empty();
-				PrintFileSize(string, cur->source->actualsizes[cur->index]);
 				::GetTextExtentPoint32W(hdc, string.GetString(), string.GetLength(), &textSize);
 				int sx = (textSize.cx > w - padX) ? x + padX : x + (w - textSize.cx) / 2;
 				::ExtTextOutW(hdc, sx, ty + padY, ETO_CLIPPED, &clipRect, string.GetString(), (UINT)string.GetLength(), NULL);
@@ -1015,7 +993,6 @@ void CFolderView::SetDocument(CFreeDoc *doc)
 	else rootfolder = NULL;
 	zoomlevel = 0;
 
-	UpdateTitleBar();
 	OnSize(0, m_width, m_height);
 	if (::IsWindow(m_hWnd)) {
 		InvalidateRect(NULL, FALSE);
@@ -1039,8 +1016,6 @@ void CFolderView::SetPalette(void)
 
 void CFolderView::OnUpdate(CFreeDoc *doc)
 {
-	UpdateTitleBar();
-
 	OnSize(0, m_width, m_height);
 
 	if (::IsWindow(m_hWnd)) {
@@ -1063,6 +1038,7 @@ void CFolderView::OnSize(UINT nType, int cx, int cy)
 	m_liveNameStorage.clear();
 	selected = NULL;
 	lastcur = NULL;
+	UpdateTitleBar();
 
 	if (rootfolder == NULL) {
 		if (GetDocument() == NULL) return;
@@ -1104,7 +1080,6 @@ void CFolderView::ZoomIn(const TreemapNode *folder)
 	zoomlevel = 0;
 	while (parent != NULL) zoomlevel++, parent = parent->parent;
 	OnUpdate(doc);
-	UpdateTitleBar();
 }
 
 void CFolderView::ZoomOut(void)
@@ -1127,7 +1102,6 @@ void CFolderView::ZoomOut(void)
 
 	zoomlevel--;
 	OnUpdate(doc);
-	UpdateTitleBar();
 }
 
 void CFolderView::ZoomFull(void)
@@ -1151,7 +1125,6 @@ void CFolderView::ZoomFull(void)
 
 	zoomlevel = 0;
 	OnUpdate(doc);
-	UpdateTitleBar();
 }
 
 void CFolderView::ShowFreeSpace(BOOL shown)

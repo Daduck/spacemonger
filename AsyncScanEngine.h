@@ -112,6 +112,9 @@ private:
 	std::vector<std::unique_ptr<CStringArena>> m_workerArenas;
 
 	struct ScanTask {
+		ScanTask() = default;
+		ScanTask(CFolder* folder, const std::wstring& directory, unsigned level)
+			: targetFolder(folder), path(directory), depth(level) {}
 		CFolder* targetFolder;
 		std::wstring path;
 		unsigned int depth;

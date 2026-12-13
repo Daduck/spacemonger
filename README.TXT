@@ -43,7 +43,9 @@ SpaceMonger is designed for extreme scanning speed. Because of this, it relies o
 
 As a trade-off, SpaceMonger does not track Windows Hard Links. If a file is hard-linked in multiple directories, it will appear as a full copy in each location, and its disk space will be over-counted. Directory Junctions, Symlinks, Sparse Files, and Cloud Placeholders have dedicated handling to avoid known modern Windows scan and size-accounting problems.
 
-A failed root scan is reported as an error. If some directories cannot be
+Canceling a scan keeps the previous map. During a rescan, both trees may
+occupy memory until the replacement is ready. A failed root scan is reported
+as an error. If some directories cannot be
 fully enumerated (for example, access is denied or nesting exceeds the
 scanner's 128-level limit), the result is marked incomplete and its totals
 may be understated. Skipped-directory counts describe directly skipped or
@@ -52,6 +54,10 @@ scan of an entire drive, the treemap also includes an "Unavailable (estimate)"
 block for the positive difference between volume-used space and scanned file
 space. This is an accounting estimate: it can include inaccessible content,
 filesystem metadata, and changes made while the scan was running.
+When Windows reports different free space for the user and the volume,
+SpaceMonger uses the caller's available space and omits this estimate.
+File tooltips distinguish logical size from estimated disk usage. The map
+uses disk usage. Units from KB to PB use powers of 1024.
 
 
 FIRST-TIME INSTRUCTIONS
@@ -80,9 +86,12 @@ will take you back out (up) by one folder.  "Zoom Full" will take you
 all the way back to show the whole drive.
 
 If you see a file or folder you want to delete, click it to select it
-and hit "Delete".  It will be moved to the Recycle Bin.  If you want to
-see what it is first, click on it and hit "Run or Open", which will try
-to run it if is a program or open it if it is a file.
+and hit "Delete". Check the full path and estimated disk usage before
+confirming. SpaceMonger asks Windows to use the Recycle Bin and to warn
+before permanent deletion. Cancel if you are unsure. After a successful
+deletion the map and counts update immediately. Recycling may leave free
+space unchanged. Use Reload to measure the drive again, or enable automatic
+rescanning after deletion in Setup.
 
 DISCLAIMER: If you don't know what something is, DON'T DELETE IT.
    Deleting things at random is a good way to break your programs or

@@ -14,6 +14,7 @@
 CFolderTree::CFolderTree()
 {
 	root = cur = NULL;
+	numfiles = numfolders = filespace = clustersize = 0;
 	freespace = usedspace = totalspace = 0;
 	m_path = "";
 }
@@ -25,22 +26,46 @@ CFolderTree::~CFolderTree()
 
 BOOL CFolderTree::LoadTree(const CString &path, BOOL includespace, CWnd *modalwin)
 {
-	CFolderDialog dialog;
+	if (path.IsEmpty()) return FALSE;
+	try {
+		// Keep the previous tree and its name storage alive until the new
+		// result (including synthetic entries) is ready to display.
+		CFolderTree next;
+		if (!next.Scan(path, includespace, modalwin)) return FALSE;
+		m_path = next.m_path;
+		delete root;
+		nameArena.Reset();
+		nameArena.Merge(next.nameArena);
+		root = cur = next.root;
+		next.root = nullptr;
+		freespace = next.freespace;
+		totalspace = next.totalspace;
+		usedspace = next.usedspace;
+		clustersize = next.clustersize;
+		wholeVolume = next.wholeVolume;
+		filespace = next.filespace;
+		numfiles = next.numfiles;
+		numfolders = next.numfolders;
+		return TRUE;
+	} catch (CMemoryException* error) {
+		error->Delete();
+	} catch (const std::bad_alloc&) {
+	}
+	CString message;
+	message.Format(CurLang->scan_failed_format, (DWORD)ERROR_NOT_ENOUGH_MEMORY);
+	AfxMessageBox(message, MB_OK | MB_ICONEXCLAMATION);
+	return FALSE;
+}
 
-	if (path == "") return 1;
-
+BOOL CFolderTree::Scan(const CString &path, BOOL includespace, CWnd *modalwin)
+{
 	CMainFrame *frame = (CMainFrame *)theApp.m_mainframe;
-	if (frame != NULL && ::IsWindow(frame->m_hWnd)) frame->ClearScanNotice();
-
-	dialog.Create(IDD_SCAN_DIALOG, modalwin);
+	CFolderDialog dialog;
+	if (!dialog.Create(IDD_SCAN_DIALOG, modalwin)) return FALSE;
 	dialog.Reset();
 
 	m_path = path;
 	GetSpace(path);
-	if (root != NULL) { delete root; root = NULL; }
-	nameArena.Reset();
-	cur = NULL;
-	filespace = 0;
 
 	std::wstring widePath(path.GetString());
 	std::wstring absPath = PathUtil::GetAbsolutePath(widePath);
@@ -55,6 +80,9 @@ BOOL CFolderTree::LoadTree(const CString &path, BOOL includespace, CWnd *modalwi
 	AsyncScanEngine engine;
 	if (!engine.StartScan(preparedPath, clustersize - 1, aligned)) {
 		dialog.DestroyWindow();
+		CString message;
+		message.Format(CurLang->scan_failed_format, engine.GetProgress().firstError);
+		AfxMessageBox(message, MB_OK | MB_ICONEXCLAMATION);
 		return 0;
 	}
 
@@ -79,7 +107,7 @@ BOOL CFolderTree::LoadTree(const CString &path, BOOL includespace, CWnd *modalwi
 	DWORD last_render_tick = 0;
 	ui64 last_render_bytes = (ui64)-1;
 	ui64 last_render_entries = (ui64)-1;
-	while (engine.IsScanning()) {
+	do {
 		if (!pumpMessages()) return 0;
 
 		if (dialog.cancelled) {
@@ -87,6 +115,7 @@ BOOL CFolderTree::LoadTree(const CString &path, BOOL includespace, CWnd *modalwi
 			break;
 		}
 
+		if (!engine.IsScanning()) break;
 		DWORD now = ::GetTickCount();
 		if (now - last_ui_tick >= 50) {
 			last_ui_tick = now;
@@ -110,7 +139,7 @@ BOOL CFolderTree::LoadTree(const CString &path, BOOL includespace, CWnd *modalwi
 		}
 
 		::Sleep(15);
-	}
+	} while (engine.IsScanning());
 
 	// Keep pumping while the workers wind down so the UI stays responsive even
 	// if one of them is stuck in a slow filesystem call.
@@ -131,11 +160,6 @@ BOOL CFolderTree::LoadTree(const CString &path, BOOL includespace, CWnd *modalwi
 		if (fv != NULL && ::IsWindow(fv->m_hWnd)) {
 			fv->ClearLiveScanLayout();
 		}
-		if (root != NULL) { delete root; root = NULL; }
-		nameArena.Reset();
-		root = cur = NULL;
-		freespace = usedspace = totalspace = 0;
-		m_path = "";
 		dialog.DestroyWindow();
 		if (resultProgress.isFailed) {
 			CString message;
@@ -146,57 +170,33 @@ BOOL CFolderTree::LoadTree(const CString &path, BOOL includespace, CWnd *modalwi
 	}
 
 	root = engine.DetachResult(nameArena);
-	if (root == NULL) {
-		nameArena.Reset();
-		root = cur = NULL;
-		freespace = usedspace = totalspace = 0;
-		m_path = "";
-		dialog.DestroyWindow();
-		return 0;
-	}
-
+	if (!root) return FALSE;
 	cur = root;
-	ScanProgress finalProgress = engine.GetProgress();
-	numfiles = finalProgress.numFiles;
-	numfolders = finalProgress.numFolders;
-	filespace = finalProgress.bytesScanned;
+	numfiles = resultProgress.numFiles;
+	numfolders = resultProgress.numFolders;
+	filespace = resultProgress.bytesScanned;
 
-	dialog.UpdateFromProgress(finalProgress, usedspace);
+	dialog.UpdateFromProgress(resultProgress, usedspace);
+	if (includespace && !root->AddFileWithArena(nameArena, L"<", 1, freespace, freespace, 0))
+		throw std::bad_alloc();
 
-	if (includespace
-		&& !root->AddFileWithArena(nameArena, L"<<<<<<<<<<<<<<<<<<<<", 1, freespace, freespace, 0)) {
-		delete root;
-		nameArena.Reset();
-		root = cur = NULL;
-		freespace = usedspace = totalspace = 0;
-		m_path = "";
-		dialog.DestroyWindow();
-		return 0;
+	const ui64 unaccounted = ComputeUnaccountedSpace(usedspace, filespace);
+	if (resultProgress.isPartial && isVolumeRoot && wholeVolume && unaccounted > 0) {
+		std::wstring name = L"|";
+		name += CurLang->scan_unavailable;
+		if (!root->AddFileWithArena(nameArena, name.c_str(), (ui32)name.size(), unaccounted, unaccounted, 0))
+			throw std::bad_alloc();
 	}
 
-	ui64 unaccountedSpace = ComputeUnaccountedSpace(usedspace, filespace);
-	if (resultProgress.isPartial && isVolumeRoot && unaccountedSpace > 0) {
-		std::wstring unavailableName = L"|";
-		unavailableName += CurLang->scan_unavailable;
-		if (!root->AddFileWithArena(nameArena, unavailableName.c_str(),
-			(ui32)unavailableName.size(), unaccountedSpace, unaccountedSpace, 0)) {
-			delete root;
-			nameArena.Reset();
-			root = cur = NULL;
-			freespace = usedspace = totalspace = 0;
-			m_path = "";
-			dialog.DestroyWindow();
-			return 0;
-		}
-	}
-
-	root->Finalize();
+	// The engine already finalized every subtree. Appending root entries
+	// preserves all parent indexes. Layout sorts its own indices if needed.
 	dialog.DestroyWindow();
-	if (resultProgress.isPartial) {
-		if (frame != NULL && ::IsWindow(frame->m_hWnd)) {
+	if (frame != NULL && ::IsWindow(frame->m_hWnd)) {
+		if (resultProgress.isPartial)
 			frame->SetScanNotice(resultProgress.skippedDirectories,
 				resultProgress.firstError, engine.GetSkippedDirectories());
-		}
+		else
+			frame->ClearScanNotice();
 	}
 
 	if (modalwin != NULL && ::IsWindow(modalwin->m_hWnd)) {
@@ -208,37 +208,20 @@ BOOL CFolderTree::LoadTree(const CString &path, BOOL includespace, CWnd *modalwi
 
 void CFolderTree::GetSpace(const CString &path)
 {
-	DWORD SecPerClus = 0, BytesPerSec = 0, ClusPerDisk = 0, FreeClus = 0;
-	ui64 oddfree = 0, total = 0, totalfree = 0;
-	BOOL gotclusters;
+	DWORD sectors = 0, bytes = 0, freeClusters = 0, clusters = 0;
+	BOOL gotClusters = GetDiskFreeSpaceW(path, &sectors, &bytes, &freeClusters, &clusters);
+	clustersize = gotClusters ? (ui64)bytes * sectors : 1;
 
-	typedef BOOL (WINAPI *GetFreeDiskSpaceExFunc)(LPCTSTR pathname,
-		ui64 *oddfree, ui64 *total, ui64 *totalfree);
-
-	// First, compute the cluster size (which will be needed later)
-	gotclusters = GetDiskFreeSpace(path, &SecPerClus, &BytesPerSec, &FreeClus, &ClusPerDisk);
-	clustersize = gotclusters ? (ui64)BytesPerSec * (ui64)SecPerClus : 1;
-
-	// Next, load in Kernel32 and use GetDiskFreeSpaceEx to find out
-	// the size of the disk. If GetDiskFreeSpaceEx doesn't exist, then
-	// fall back on the values from GetDiskFreeSpace.
-	HINSTANCE hLibrary = LoadLibraryW(L"KERNEL32.DLL");
-	GetFreeDiskSpaceExFunc getfreediskspaceex =
-		hLibrary == NULL ? NULL : (GetFreeDiskSpaceExFunc)GetProcAddress(hLibrary, "GetDiskFreeSpaceExW");
-	if (getfreediskspaceex != NULL && getfreediskspaceex(path, &oddfree, &total, &totalfree)) {
-		freespace = totalfree;
-		totalspace = total;
+	ULARGE_INTEGER available{}, total{}, volumeFree{};
+	if (!GetDiskFreeSpaceExW(path, &available, &total, &volumeFree)) {
+		total.QuadPart = clustersize * clusters;
+		available.QuadPart = volumeFree.QuadPart = clustersize * freeClusters;
 	}
-	else if (gotclusters) {
-		freespace = clustersize * (ui64)FreeClus;
-		totalspace = clustersize * (ui64)ClusPerDisk;
-	}
-	else {
-		freespace = totalspace = 0;
-	}
-	if (hLibrary != NULL) FreeLibrary(hLibrary);
-
-	usedspace = totalspace - freespace;
+	totalspace = total.QuadPart;
+	const auto capacity = ComputeCapacity(totalspace, available.QuadPart, volumeFree.QuadPart);
+	freespace = capacity.free;
+	usedspace = capacity.used;
+	wholeVolume = capacity.wholeVolume;
 }
 
 CFolder *CFolderTree::GetRoot(void)
@@ -301,7 +284,7 @@ CFolderDialog::~CFolderDialog()
 void CFolderDialog::OnCancel(void)
 {
 	cancelled = 1;
-	CDialog::OnCancel();
+	ShowWindow(SW_HIDE);
 }
 
 void CFolderDialog::Reset(void)
@@ -423,8 +406,11 @@ void CFolderDialog::UpdateFromProgress(const ScanProgress& progress, ui64 usedsp
 
 	std::wstring displayPath = PathUtil::RemoveLongPathPrefix(progress.currentPath);
 	SetDlgItemText(IDC_PATH, displayPath.c_str());
-	SetDlgItemInt(IDC_FILES, (UINT)progress.numFiles);
-	SetDlgItemInt(IDC_FOLDERS, (UINT)progress.numFolders);
+	CString count;
+	count.Format(L"%llu", progress.numFiles);
+	SetDlgItemText(IDC_FILES, count);
+	count.Format(L"%llu", progress.numFolders);
+	SetDlgItemText(IDC_FOLDERS, count);
 
 	CProgressCtrl *ctrl = (CProgressCtrl *)GetDlgItem(IDC_LOAD_PROGRESS);
 	if (ctrl != NULL) {

@@ -529,8 +529,25 @@ static int test_high_dpi_metrics_and_hit_testing()
 	return 1;
 }
 
+static int test_large_volume()
+{
+	CStringArena arena;
+	CFolder root;
+	root.AddFileWithArena(arena, L"a", 1, 1ULL << 62, 1, 0);
+	root.AddFileWithArena(arena, L"b", 1, 1ULL << 62, 1, 0);
+	std::vector<TreemapNode> nodes;
+	TreemapEngine::ComputeLayout(0, 0, 800, 600, &root, 0, TreemapConfig{}, nodes);
+	CHECK(nodes.size() == 2 && nodes[0].w == 400 && nodes[1].w == 400);
+	root.sizes[0] = 57;
+	root.sizes[1] = 43;
+	TreemapEngine::ComputeLayout(0, 0, 100, 80, &root, 0, TreemapConfig{}, nodes);
+	CHECK(nodes.size() == 2 && nodes[0].w == 57 && nodes[1].w == 43);
+	return 1;
+}
+
 int main()
 {
+	if (!test_large_volume()) return 1;
 	if (!test_null_and_empty_folder()) return 1;
 	if (!test_single_file_partitioning()) return 1;
 	if (!test_single_folder_with_children()) return 1;

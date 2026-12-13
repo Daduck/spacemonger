@@ -9,6 +9,7 @@
 typedef TreemapNode CDisplayFolder;
 
 class AsyncScanEngine;
+CString FormatDiskSize(ui64 bytes);
 
 class CFolderView : public CFreeView {
 public:
@@ -44,6 +45,7 @@ public:
 	void RecreateFonts(void);
 	void OnDpiChanged(UINT newDpi);
 
+	HMENU CreateItemMenu();
 	void SelectFolder(const TreemapNode *cur);
 	void BuildTitleReverseW(CFolder *folder, std::wstring& string);
 	std::wstring BuildItemPathW(const TreemapNode *folder);

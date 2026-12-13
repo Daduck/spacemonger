@@ -1,5 +1,6 @@
 #include "../AsyncScanEngine.h"
 #include "../PathUtil.h"
+#include "../Folder.h"
 
 #include <windows.h>
 #include <algorithm>
@@ -368,6 +369,20 @@ static Sample RunSample(const Fixture& fixture, unsigned int sampleIndex, bool l
 	if (sample.layoutLock.count != sample.layoutCalls)
 		throw std::runtime_error("layout lock metric count did not match GenerateLiveLayout calls");
 	if (workers != engine.GetBenchmarkWorkerCount()) throw std::runtime_error("worker count changed within scan");
+	// Replay the old post-scan pass on this same result, outside the measured
+	// interval. The UI now appends entries without traversing all children.
+	CStringArena arena;
+	std::unique_ptr<CFolder> tree(engine.DetachResult(arena));
+	if (!tree || tree->SizeTotal() != sample.bytes ||
+		!tree->AddFileWithArena(arena, L"<", 1, 4096, 4096, 0))
+		throw std::runtime_error("invalid result before finalization comparison");
+	const auto before = std::chrono::steady_clock::now();
+	tree->Finalize();
+	const double extra = std::chrono::duration<double>(std::chrono::steady_clock::now() - before).count();
+	if (tree->SizeTotal() != sample.bytes + 4096)
+		throw std::runtime_error("second finalization changed total bytes");
+	std::printf("Finalization comparison %u: once_ms=%.3f with_second_pass_ms=%.3f extra_ms=%.3f\n",
+		sampleIndex, sample.seconds * 1000, (sample.seconds + extra) * 1000, extra * 1000);
 	return sample;
 }
 

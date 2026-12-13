@@ -4,67 +4,66 @@
 #include "lang.h"
 
 static const wchar_t *densitynames[] = {
-	L"Petit Peu de Fichiers", L"Peu de Fichiers", L"Normal", L"Beaucoup de Fichiers",
-	L"Très Beaucoup de Fichiers", L"Trop de Fichiers",
+	L"Très peu de fichiers", L"Peu de fichiers", L"Normal", L"Beaucoup de fichiers",
+	L"Très dense", L"Densité maximale",
 };
 
-static const wchar_t *uscolornames[] = {
-	L"Arc-en-Ceil", L"Colours de Windows", L"Blanc", L"Gris Clair", L"Gris Foncé",
-	L"Rouge", L"Orange", L"Jaune", L"Vert", L"Aqua", L"Bleu", L"Violette",
+static const wchar_t *colornames[] = {
+	L"Arc-en-ciel", L"Couleurs Windows", L"Blanc", L"Gris clair", L"Gris foncé",
+	L"Rouge", L"Orange", L"Jaune", L"Vert", L"Turquoise", L"Bleu", L"Violet",
 };
 
 static const wchar_t *monthnames[] = {
-	L"Jan", L"Fev", L"Mars", L"Avril", L"Mai", L"Juin",
-	L"Juil", L"Août", L"Sep", L"Oct", L"Nov", L"Dec",
+	L"Janv.", L"Févr.", L"Mars", L"Avril", L"Mai", L"Juin",
+	L"Juil.", L"Août", L"Sept.", L"Oct.", L"Nov.", L"Déc.",
 };
 
 static const wchar_t *attribnames[] = {
-	L"Arch", L"Compress", L"Dossier", L"Encrypt", L"Caché", L"Pas-au-ligne",
-	L"Lire-Seulement", L"Reparse-Pt", L"Clairsemé", L"Système", L"Temp",
+	L"Archive", L"Compressé", L"Dossier", L"Chiffré", L"Caché", L"Hors connexion",
+	L"Lecture seule", L"Point d’analyse", L"Clairsemé", L"Système", L"Temporaire",
 };
 
 static const wchar_t *uiscalenames[] = {
-	L"100% (Par défaut)", L"110%", L"125%", L"150%", L"175%",
+	L"100 % (par défaut)", L"110 %", L"125 %", L"150 %", L"175 %",
 };
 
 Lang LangFr = {
 	IDR_TOOLBAR_FR,
 	{
-		L"Ouvrir", L"Rouvrir", L"Voir Tout", L"Vromb", L"Démar",
-		L"Espace Libre", L"Exéc", L"Effacer", L"Config", L"De SM"
+		L"Ouvrir", L"Actualiser", L"Vue globale", L"Zoom +", L"Zoom −",
+		L"Espace libre", L"Exécuter", L"Supprimer", L"Options", L"À propos"
 	},
-	L"De SpaceMonger",
-	L"CE PROGRAMME EST FREEWARE.",
-	L"«You may distribute this program freely.  Because this program is"
-		L" free, the author cannot and will not assume responsibility"
-		L" for this program's behavior.  There are no warranties of any"
-		L" kind, expressed or implied, on this product.»",
+	L"À propos de SpaceMonger",
+	L"CE LOGICIEL EST GRATUIT.",
+	L"Vous pouvez distribuer ce logiciel librement. L’auteur décline toute responsabilité"
+		L" quant au fonctionnement de ce logiciel gratuit. Aucune garantie, expresse ou"
+		L" implicite, n’est accordée.",
 	L"Modernisé par : Johnny J. Andersen (Anderki.dk)",
 	L"Site &Web du projet",
 	L"Signaler un &bogue",
 	L"SpaceMonger n'a pas pu ouvrir cette adresse :\n%s",
-	L"D'accord", L"Annul",
-	L"octets", L"Ko", L"Mo", L"Go",
-	L"<l'Espace Libre: %d,%d%%>",
-	L"&Vrombir", L"&Démarrer", L"Voir &Tout", L"&Exécuter", L"&Effacer",
-	L"&Ouvrir un Disque...", L"&Rouvrir", L"&Montrer l'Espace Libre",
-	L"%lu,%01lu%%", L"%lu,%01lu %s",
-	L"Total", L"Libre", L"Fichiers Totals:", L"Dossiers Totals:", L"Fichiers Trouvés:", L"Dossiers Trouvés:",
-	',', '.',
-	densitynames, uscolornames, monthnames, attribnames,
-	L"Effacer...",
-	L"Choisir un Disque",
-	L"Scruter le Disque...",
-	L"Configuration de SpaceMonger",
-	L"Orientation des Fichiers", L"Densité:", L"Orient:", L"Horz", L"Égale", L"Vert",
-	L"Colours", L"Fichiers", L"Dossiers",
-	L"«ToolTips»", L"Montrer Nom «ToolTips»", L"Montrer Info «ToolTips»", L"Délai:", L"msec",
-	L"Sentier", L"Nom-fichier", L"Petit Icon", L"Icon", L"Date/Heure", L"Octets", L"Attributs",
-	L"Autres Options",
-	L"Auto-Rouvrir à Effacer", L"Pas de Command «Effacer»",
-	L"Vrombir Animé", L"Souvenir Position du Window",
-	L"Montrer les Boites «Rollovers»",
-	L"Properties...",
+	L"OK", L"Annuler",
+	L"octets", L"Ko", L"Mo", L"Go", L"To", L"Po",
+	L"<Espace libre : %d,%d %%>",
+	L"Zoom &avant", L"Zoom a&rrière", L"Vue &globale", L"&Exécuter ou ouvrir", L"&Supprimer",
+	L"&Ouvrir un lecteur...", L"&Actualiser", L"Afficher l’espace &libre",
+	L"%lu,%01lu %%", L"%lu,%01lu %s",
+	L"Total", L"Libre", L"Fichiers :", L"Dossiers :", L"Fichiers trouvés :", L"Dossiers trouvés :",
+	',', ' ',
+	densitynames, colornames, monthnames, attribnames,
+	L"Suppression...",
+	L"Choisir un lecteur",
+	L"Analyse du disque...",
+	L"Options de SpaceMonger",
+	L"Disposition des fichiers", L"Densité :", L"Axe :", L"Horiz.", L"Égal", L"Vert.",
+	L"Couleurs", L"Fichiers", L"Dossiers",
+	L"Infobulles", L"Afficher le nom", L"Afficher les détails", L"Délai :", L"ms",
+	L"Chemin", L"Nom", L"Petite icône", L"Icône", L"Date/heure", L"Taille", L"Attributs",
+	L"Autres options",
+	L"Actualiser après suppression", L"Désactiver la suppression",
+	L"Zoom animé", L"Mémoriser la position",
+	L"Surligner au survol",
+	L"Propriétés...",
 	L"L'analyse n'a pas pu aboutir (erreur Windows %lu).",
 	L"Analyse incomplète : %llu dossiers n'ont pas pu être entièrement analysés (première erreur Windows %lu). Les tailles peuvent être sous-estimées.",
 	L"Analyse terminée avec %llu dossiers ignorés. Les tailles peuvent être sous-estimées.",
@@ -75,4 +74,8 @@ Lang LangFr = {
 	L"Indisponible (estimation)",
 	L"Échelle UI :",
 	uiscalenames,
+	L"Confirmer la suppression", L"Déplacer cet élément vers la Corbeille ?\n\n%s\n\nEspace disque estimé : %s",
+	L"Windows n’a pas pu supprimer cet élément.", L"Windows n’a pas pu ouvrir cet élément.",
+	L"Windows n’a pas pu afficher les propriétés de cet élément.",
+	L"Taille du fichier : ", L"Sur disque (estimation) : ",
 };

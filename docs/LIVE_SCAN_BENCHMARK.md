@@ -30,6 +30,20 @@ layout with treemap nodes is reported as an invalid run and returns nonzero.
 The benchmark stores compact progress and node-count data for each layout call
 during scanning, then prints those observations after the timed scan ends.
 
+The `Finalization comparison` line isolates the cost of the old second recursive
+sort. After stopping the scan timer, the benchmark detaches the result, adds a
+synthetic free-space entry and times one extra `Finalize()` call. It verifies
+the tree total before and after the replay. `once_ms` is the measured scan,
+`extra_ms` is the replay, and `with_second_pass_ms` is their sum. This excludes
+UI painting and does not measure end-to-end application latency.
+
+A local Release x64 check on 2026-12-13 used 16 default workers and
+`--directories 50000 --files-per-directory 3 --samples 3`. All six scans
+matched the manifest of 150,000 files, 50,000 folders and 307,272,208 logical
+bytes. The replay cost ranged from 18.404 to 29.780 ms in the final run
+(median 21.390 ms). An earlier run on the same fixture measured 6.054 to
+11.262 ms. These timings depend on machine load and filesystem caching.
+
 Each scan uses the engine's default worker count. The live mode checks progress
 every 15 ms; the first render check is immediately eligible, matching
 `last_render_tick = 0` in `FolderTree.cpp`. At each 250 ms render tick, it calls
@@ -42,8 +56,10 @@ logical byte mode (`clusterMask=0`, `aligned=false`); it does not prove
 treemap-area accuracy or user-visible rendering accuracy.
 
 Each sample reports wall scan duration, files/s, logical bytes/s, actual worker
-count, and layout-call count. It reports total worker mutation acquisitions as
-the verified final file and folder counts. Worker lock timing samples one in
+count, and layout-call count. It counts worker lock acquisitions
+directly. A worker commits up to 256 files at once and attaches a directory's
+children in a single batch, so entry counts cannot predict the exact number
+of acquisitions. Worker lock timing samples one in
 every 256 mutations per worker, deterministically starting with that worker's
 first mutation; all other worker mutations use a normal lock with no clock
 reads or metric updates. Worker counts and histograms are plain per-worker data

@@ -1,0 +1,272 @@
+#include "stdafx.h"
+#include "SpaceMonger.h"
+#include "FolderView.h"
+#include "lang.h"
+#include "SetupDlg.h"
+#include "DriveDialog.h"
+#include "AsyncScanEngine.h"
+
+#define EXPECT(x) do { if (!(x)) { fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #x); ++failures; } } while (0)
+static int failures;
+
+static void TestDeletion()
+{
+	CStringArena arena;
+	CFolder root;
+	auto a = new CFolder;
+	auto b = new CFolder;
+	root.AddFolderWithArena(arena, L"a", 1, a, 0);
+	a->AddFolderWithArena(arena, L"b", 1, b, 0);
+	b->AddFileWithArena(arena, L"x", 1, 8192, 7100, 0);
+	b->AddFileWithArena(arena, L"y", 1, 4096, 12, 1);
+	root.Finalize();
+	auto file = b->DelFile(0);
+	EXPECT(file.files == 1 && file.folders == 0 && file.bytes == 8192);
+	EXPECT(root.SizeTotal() == 4096);
+	EXPECT(root.sizes[0] == 4096 && root.actualsizes[0] == 4096);
+	EXPECT(a->sizes[0] == 4096 && a->actualsizes[0] == 4096);
+	EXPECT(b->cur == 1 && b->actualsizes[0] == 12 && b->times[0] == 1);
+	auto folder = root.DelFile(0);
+	EXPECT(folder.files == 1 && folder.folders == 2 && folder.bytes == 4096);
+	EXPECT(!root.cur && !root.SizeTotal());
+}
+
+class SettingsProbe : public CSettingsDialog {
+	BOOL OnInitDialog() override {
+		CSettingsDialog::OnInitDialog();
+		CheckDlgButton(IDC_DISABLE_DELETE, BST_CHECKED);
+		SetDlgItemInt(IDC_INFOTIP_DELAY, 761);
+		SendDlgItemMessage(IDC_DENSITY, CB_SETCURSEL, 1);
+		SendDlgItemMessage(IDC_LANG, CB_SETCURSEL, 2);
+		OnLang();
+		EXPECT(CurLang == &LangFr);
+		EXPECT(!wcscmp(CurLang->properties, L"Propriétés..."));
+		EXPECT(IsDlgButtonChecked(IDC_DISABLE_DELETE) == BST_CHECKED);
+		EXPECT(GetDlgItemInt(IDC_INFOTIP_DELAY) == 761);
+		EXPECT(SendDlgItemMessage(IDC_DENSITY, CB_GETCURSEL) == 1);
+		OnCancel();
+		return FALSE;
+	}
+};
+
+class Document : public CFolderTree {
+public:
+	Document() {
+		root = cur = new CFolder;
+		m_path = L"X:\\";
+		root->AddFileWithArena(nameArena, L"chosen", 6, 1ULL << 60, 17, 0);
+		totalspace = 1ULL << 61;
+		numfiles = 1;
+		numfolders = 0;
+	}
+};
+
+class DriveProbe : public CDriveDialog {
+public:
+	int expected = -2;
+	BOOL OnInitDialog() override {
+		CDriveDialog::OnInitDialog();
+		auto list = (CListCtrl*)GetDlgItem(IDC_DRIVE_LIST);
+		DWORD drives = GetLogicalDrives();
+		EXPECT(list && list->GetItemCount());
+		for (int i = 0; i < list->GetItemCount(); ++i) {
+			auto letter = list->GetItemData(i);
+			EXPECT(letter < 26 && (drives & (1u << letter)));
+			drives &= ~(1u << letter);
+			CString label;
+			label.Format(L"%c:\\", (int)letter + 'A');
+			EXPECT(list->GetItemText(i, 0) == label);
+		}
+		EXPECT(drives == 0);
+		// Let the system drive finish, without requiring network drives to respond.
+		wchar_t windows[MAX_PATH]{};
+		GetWindowsDirectoryW(windows, MAX_PATH);
+		const int system = towupper(windows[0]) - L'A';
+		if (system >= 0 && system < 26) {
+			for (int n = 0; n < 100 && lookups[system]; ++n) {
+				Sleep(20);
+				OnTimer(1);
+			}
+			EXPECT(!lookups[system]);
+		}
+		list->SetItemState(0, LVIS_SELECTED, LVIS_SELECTED);
+		expected = (int)list->GetItemData(0);
+		OnOK();
+		return FALSE;
+	}
+};
+
+static int answer, prompts, calls;
+static HRESULT outcome;
+static HRESULT SimulateShell(LPCWSTR path, HWND)
+{
+	EXPECT(!wcscmp(path, L"X:\\chosen"));
+	++calls;
+	return outcome;
+}
+
+static LRESULT CALLBACK AnswerPrompt(int code, WPARAM w, LPARAM l)
+{
+	if (code == HCBT_ACTIVATE) {
+		HWND window = (HWND)w;
+		if (::GetDlgItem(window, IDNO)) {
+			++prompts;
+			wchar_t text[512]{};
+			::GetDlgItemText(window, 0xffff, text, _countof(text));
+			EXPECT(wcsstr(text, L"X:\\chosen") && wcsstr(text, L"4.0 TB"));
+			::PostMessage(::GetDlgItem(window, answer), BM_CLICK, 0, 0);
+		} else if (::GetDlgItem(window, IDOK)) {
+			EXPECT(false);
+			::PostMessage(window, WM_COMMAND, IDOK, 0);
+		}
+	}
+	return CallNextHookEx(nullptr, code, w, l);
+}
+
+static void TestResize()
+{
+	InitTipWnd(AfxGetInstanceHandle());
+	auto frame = new CMainFrame;
+	theApp.m_mainframe = frame;
+	Document doc;
+	CFolderView view;
+	theApp.m_document = &doc;
+	theApp.m_view = &view;
+	EXPECT(frame->CFrameWnd::Create(nullptr, L"Test", WS_OVERLAPPEDWINDOW, CRect(0,0,800,600)));
+	EXPECT(view.Create(frame, TRUE));
+	view.SetDocument(&doc);
+	view.SelectFolder(view.GetDisplayFolderFromPoint(CPoint(120,120)));
+	HMENU menu = view.CreateItemMenu();
+	EXPECT(GetMenuState(menu, ID_VIEW_ZOOM_IN, MF_BYCOMMAND) & MF_GRAYED);
+	EXPECT(GetMenuState(menu, ID_VIEW_ZOOM_OUT, MF_BYCOMMAND) & MF_GRAYED);
+	EXPECT(!(GetMenuState(menu, ID_FILE_PROPERTIES, MF_BYCOMMAND) & MF_GRAYED));
+	DestroyMenu(menu);
+	CString title;
+	frame->GetWindowText(title);
+	EXPECT(title.Find(L"chosen") >= 0);
+	EXPECT(title.Find(L"1024.0 PB") >= 0);
+	EXPECT(title.Find(L"50.0%") >= 0);
+	doc.GetRoot()->sizes[0] = 1ULL << 42;
+	view.UpdateTitleBar();
+	frame->GetWindowText(title);
+	EXPECT(title.Find(L"4.0 TB") >= 0);
+	view.MoveWindow(0,0,640,480);
+	frame->GetWindowText(title);
+	EXPECT(!view.IsAnythingSelected() && title.Find(L"chosen") < 0);
+	menu = view.CreateItemMenu();
+	EXPECT(GetMenuState(menu, ID_FILE_PROPERTIES, MF_BYCOMMAND) & MF_GRAYED);
+	EXPECT(GetMenuState(menu, ID_FILE_DELETE, MF_BYCOMMAND) & MF_GRAYED);
+	DestroyMenu(menu);
+	view.SelectFolder(view.GetDisplayFolderFromPoint(CPoint(120,120)));
+	doc.filespace = 1ULL << 42;
+	doc.GetRoot()->size_self = doc.filespace;
+	auto hook = SetWindowsHookEx(WH_CBT, AnswerPrompt, nullptr, GetCurrentThreadId());
+	EXPECT(hook);
+	theApp.m_settings.disable_delete = TRUE;
+	theApp.DeleteSelection(SimulateShell);
+	EXPECT(!prompts && !calls);
+	theApp.m_settings.disable_delete = FALSE;
+	answer = IDNO;
+	outcome = S_OK;
+	theApp.DeleteSelection(SimulateShell);
+	EXPECT(prompts == 1 && calls == 0 && doc.numfiles == 1);
+	if (!calls && hook) {
+		answer = IDYES;
+		outcome = E_ABORT;
+		view.SelectFolder(view.GetDisplayFolderFromPoint(CPoint(120,120)));
+		theApp.DeleteSelection(SimulateShell);
+		EXPECT(prompts == 2 && calls == 1 && doc.numfiles == 1);
+		outcome = S_OK;
+		view.SelectFolder(view.GetDisplayFolderFromPoint(CPoint(120,120)));
+		theApp.DeleteSelection(SimulateShell);
+		EXPECT(prompts == 3 && calls == 2 && !doc.numfiles && !doc.filespace);
+		EXPECT(!view.IsAnythingSelected() && doc.GetRoot()->cur == 0);
+	}
+	UnhookWindowsHookEx(hook);
+	view.SetDocument(nullptr);
+	view.DestroyWindow();
+	frame->DestroyWindow();
+}
+
+static void TestCounters()
+{
+	CFolderDialog dialog;
+	EXPECT(dialog.Create(IDD_SCAN_DIALOG));
+	dialog.Reset();
+	ScanProgress progress{};
+	progress.numFiles = (1ULL << 32) + 2;
+	progress.numFolders = (1ULL << 32) + 1;
+	dialog.UpdateFromProgress(progress, 1);
+	CString files, folders;
+	dialog.GetDlgItemText(IDC_FILES, files);
+	dialog.GetDlgItemText(IDC_FOLDERS, folders);
+	EXPECT(files == L"4294967298" && folders == L"4294967297");
+	dialog.DestroyWindow();
+}
+
+static BOOL CALLBACK CancelScan(HWND window, LPARAM)
+{
+	if (::GetDlgItem(window, IDC_LOAD_PROGRESS))
+		::SendMessage(window, WM_COMMAND, IDCANCEL, 0);
+	return TRUE;
+}
+
+static void CALLBACK CancelTimer(HWND, UINT, UINT_PTR id, DWORD)
+{
+	KillTimer(nullptr, id);
+	EnumThreadWindows(GetCurrentThreadId(), CancelScan, 0);
+}
+
+static void TestCommit()
+{
+	wchar_t temp[MAX_PATH]{}, unique[MAX_PATH]{};
+	DWORD length = GetTempPath(MAX_PATH, temp);
+	if (!length || length >= MAX_PATH || !GetTempFileName(temp, L"sma", 0, unique) ||
+		!DeleteFile(unique) || !CreateDirectory(unique, nullptr)) { EXPECT(false); return; }
+	CString path = CString(unique) + L"\\";
+	CString file = path + L"EXACT.TXT";
+	HANDLE handle = CreateFile(file, GENERIC_WRITE, 0, nullptr, CREATE_NEW, 0, nullptr);
+	if (handle == INVALID_HANDLE_VALUE) { RemoveDirectory(unique); EXPECT(false); return; }
+	DWORD written = 0;
+	EXPECT(WriteFile(handle, "abc", 3, &written, nullptr) && written == 3);
+	CloseHandle(handle);
+	Document doc;
+	EXPECT(doc.LoadTree(path, TRUE, nullptr));
+	EXPECT(doc.numfiles == 1 && doc.numfolders == 0 && doc.m_path == path);
+	auto root = doc.GetRoot();
+	EXPECT(root && root->cur == 2 && root->SizeTotal() == doc.filespace + doc.freespace);
+	EXPECT(root && root->cur && !wcscmp(root->names[0], L"EXACT.TXT"));
+	EXPECT(DeleteFile(file));
+	EXPECT(doc.LoadTree(doc.m_path, FALSE, nullptr));
+	EXPECT(doc.GetRoot() && !doc.GetRoot()->cur && !doc.numfiles);
+	EXPECT(RemoveDirectory(unique));
+}
+
+static void TestCancel()
+{
+	Document doc;
+	auto previous = doc.GetRoot();
+	EXPECT(SetTimer(nullptr, 0, 10, CancelTimer));
+	Sleep(20);
+	EXPECT(!doc.LoadTree(L".\\", TRUE, nullptr));
+	EXPECT(doc.GetRoot() == previous && doc.m_path == L"X:\\");
+}
+
+int main(int argc, char** argv)
+{
+	if (argc != 2 || !AfxWinInit(GetModuleHandle(nullptr), nullptr, GetCommandLine(), 0)) return 2;
+	InitCommonControls();
+	theApp.m_settings.Reset();
+	if (!strcmp(argv[1], "deletion")) TestDeletion();
+	else if (!strcmp(argv[1], "settings")) {
+		EXPECT(SettingsProbe().DoModal() == IDCANCEL);
+		EXPECT(CurLang == &LangUs && !theApp.m_settings.disable_delete);
+	}
+	else if (!strcmp(argv[1], "drives")) { DriveProbe dialog; auto result = dialog.DoModal(); EXPECT(result == dialog.expected); }
+	else if (!strcmp(argv[1], "resize")) TestResize();
+	else if (!strcmp(argv[1], "counters")) TestCounters();
+	else if (!strcmp(argv[1], "commit")) TestCommit();
+	else if (!strcmp(argv[1], "cancel")) TestCancel();
+	else return 2;
+	return failures ? 1 : 0;
+}

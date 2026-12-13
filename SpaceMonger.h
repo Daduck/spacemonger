@@ -62,8 +62,10 @@ public:
 	afx_msg void OnAppExit(void);
 	afx_msg void OnFileOpen(void);
 	afx_msg void OnFileRefresh(void);
+	void ScanDrive(const CString& path);
 	afx_msg void OnFileRun(void);
 	afx_msg void OnFileDelete(void);
+	void DeleteSelection(HRESULT (*removeItem)(LPCWSTR, HWND));
 	afx_msg void OnZoomFull(void);
 	afx_msg void OnZoomIn(void);
 	afx_msg void OnZoomOut(void);

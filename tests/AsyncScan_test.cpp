@@ -8,14 +8,19 @@
 #include <string>
 #include <new>
 #include <cstdlib>
+#include <crtdbg.h>
 #include <aclapi.h>
 #pragma comment(lib, "advapi32.lib")
 
-// Fail only allocations on the calling test thread, never worker allocations.
+// Caller-thread sweeps and one targeted failure during worker child creation.
+static std::atomic<bool> failWorkerFolder{false};
+static const DWORD testThread = GetCurrentThreadId();
 static thread_local int allocationsBeforeFailure = -1;
 static thread_local bool allocationFailed = false;
 void* operator new(size_t size)
 {
+	if (size == sizeof(CFolder) && GetCurrentThreadId() != testThread && failWorkerFolder.exchange(false))
+		throw std::bad_alloc();
 	if (allocationsBeforeFailure == 0) {
 		allocationsBeforeFailure = -1;
 		allocationFailed = true;
@@ -783,8 +788,67 @@ static int test_batched_scan_and_incremental_live_sizes()
 	return 1;
 }
 
-int main()
+static int test_scan_allocation_errors(const char* stage)
 {
+	const auto path = CreateTempTestDirectory();
+	CreateDummyFile(path + L"\\alpha", 1);
+	CreateDummyFile(path + L"\\beta", 2);
+	CHECK(CreateDirectoryW((path + L"\\child").c_str(), nullptr));
+#ifdef _DEBUG
+	_CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
+	_CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
+	_CrtSetReportMode(_CRT_ERROR, _CRTDBG_MODE_FILE);
+	_CrtSetReportFile(_CRT_ERROR, _CRTDBG_FILE_STDERR);
+	_set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+#endif
+	const bool startup = !strcmp(stage, "startup");
+	const bool worker = !strcmp(stage, "worker");
+	int failures = 0;
+	for (int failAt = 0; failAt < (startup ? 64 : 1); ++failAt) {
+		AsyncScanEngine engine;
+		bool escaped = false;
+		bool started = false;
+		allocationFailed = false;
+		fprintf(stderr, "Testing %s allocation %d\n", stage, failAt);
+		failWorkerFolder.store(worker);
+		try {
+			if (startup) allocationsBeforeFailure = failAt;
+			started = engine.StartScan(path, 0, false, 2);
+			allocationsBeforeFailure = -1;
+			if (started) {
+				while (engine.IsScanning()) Sleep(1);
+				if (!startup && !worker) allocationsBeforeFailure = 0;
+				engine.WaitForCompletion();
+			}
+		} catch (const std::bad_alloc&) {
+			escaped = true;
+		}
+		allocationsBeforeFailure = -1;
+		CHECK(!escaped);
+		CHECK(engine.IsFinished());
+		if (startup && !allocationFailed) {
+			CHECK(started && engine.GetProgress().isComplete);
+			break;
+		}
+		++failures;
+		CHECK(worker ? !failWorkerFolder.load() : allocationFailed);
+		CHECK(started != startup);
+		CHECK(engine.GetProgress().isFailed);
+		CHECK(engine.GetProgress().firstError == ERROR_NOT_ENOUGH_MEMORY);
+		CStringArena arena;
+		CHECK(!engine.DetachResult(arena));
+		CHECK(engine.StartScan(path, 0, false, 2));
+		engine.WaitForCompletion();
+		CHECK(engine.GetProgress().isComplete && engine.GetProgress().numFiles == 2);
+	}
+	DeleteTestDirectory(path);
+	CHECK(!startup || (failures >= 5 && failures < 64));
+	return 1;
+}
+
+int main(int argc, char** argv)
+{
+	if (argc == 2) return test_scan_allocation_errors(argv[1]) ? 0 : 1;
 	if (!test_missing_scan_root_is_not_success()) return 1;
 	if (!test_empty_scan_root_is_success()) return 1;
 	if (!test_live_layout_allocation_failures()) return 1;

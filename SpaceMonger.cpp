@@ -132,23 +132,26 @@ void CSpaceMonger::OnFileOpen(void)
 	int drive = (int)drvdialog.DoModal();
 	if (drive == -1) return;
 
-	CFolderTree *ft = (CFolderTree *)m_document;
-	ft->m_path.Format(L"%c:\\", (wchar_t)(drive + 'A'));
-	OnFileRefresh();
+	CString path;
+	path.Format(L"%c:\\", (wchar_t)(drive + 'A'));
+	ScanDrive(path);
 }
 
 void CSpaceMonger::OnFileRefresh(void)
 {
-	CFolderTree *ft = (CFolderTree *)m_document;
+	ScanDrive(((CFolderTree*)m_document)->m_path);
+}
 
+void CSpaceMonger::ScanDrive(const CString& path)
+{
+	CFolderTree *ft = (CFolderTree *)m_document;
 	m_mainframe->EnableWindow(0);
 	m_view->SetDocument(NULL);
 	m_view->UpdateWindow();
 
 	((CFolderView *)m_view)->zoomlevel = 0;
-	ft->LoadTree(ft->m_path, 1, m_mainframe);
+	ft->LoadTree(path, 1, m_mainframe);
 	m_view->SetDocument(m_document);
-	ft->UpdateAllViews();
 	m_mainframe->EnableWindow(1);
 }
 
@@ -163,11 +166,12 @@ void CSpaceMonger::OnFileRun(void)
 	std::wstring path = fv->BuildContainerPathW(fv->selected);
 
 	if ((INT_PTR)ShellExecuteW(NULL, NULL, title.c_str(), NULL, path.c_str(), SW_SHOWDEFAULT) <= 32)
-		AfxMessageBox(L"Windows failed to open file.");
+		AfxMessageBox(CurLang->open_failed);
 }
 
-static HRESULT DeleteShellItem(const std::wstring& path, HWND owner)
+static HRESULT DeleteShellItem(LPCWSTR itemPath, HWND owner)
 {
+	const std::wstring path(itemPath);
 	HRESULT initResult = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
 	char uninitialize = initResult == S_OK || initResult == S_FALSE;
 	IShellItem *item = NULL;
@@ -190,7 +194,7 @@ static HRESULT DeleteShellItem(const std::wstring& path, HWND owner)
 		result = operation->SetOwnerWindow(owner);
 	if (SUCCEEDED(result))
 		result = operation->SetOperationFlags(
-			FOF_SILENT | FOF_NOCONFIRMATION | FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE);
+			FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE | FOF_WANTNUKEWARNING);
 	if (SUCCEEDED(result))
 		result = operation->DeleteItem(item, NULL);
 	if (SUCCEEDED(result))
@@ -213,38 +217,44 @@ static HRESULT DeleteShellItem(const std::wstring& path, HWND owner)
 
 void CSpaceMonger::OnFileDelete(void)
 {
+	DeleteSelection(DeleteShellItem);
+}
+
+void CSpaceMonger::DeleteSelection(HRESULT (*removeItem)(LPCWSTR, HWND))
+{
 	CFolderView *fv = (CFolderView *)m_view;
 	CFolderTree *ft = (CFolderTree *)m_document;
 
 	if (fv == NULL || ft == NULL ||
 		!SM_CanDeleteSelection(m_settings.disable_delete, fv->selected != NULL)) return;
 
-	std::wstring title = fv->BuildItemPathW(fv->selected);
-	BOOL isfolder;
-	if (fv->selected->source->children[fv->selected->index] != NULL)
-		isfolder = 1;
-	else isfolder = 0;
+	// Modal dialogs and Shell operations may dispatch WM_SIZE and invalidate
+	// the layout. Keep the model identity, never a pointer into the layout.
+	CFolder* folder = fv->selected->source;
+	const unsigned index = fv->selected->index;
+	if (!folder || index >= folder->cur || fv->selected->IsSpecial()) return;
+	const auto title = fv->BuildItemPathW(fv->selected);
+	CString message;
+	message.Format(CurLang->delete_prompt, title.c_str(),
+		FormatDiskSize(folder->sizes[index]).GetString());
+	if (::MessageBoxW(m_mainframe->m_hWnd, message, CurLang->del_title,
+		MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return;
 
-	if (FAILED(DeleteShellItem(title, m_mainframe->m_hWnd))) {
-		AfxMessageBox(L"Windows failed to delete file.");
+	const HRESULT result = removeItem(title.c_str(), m_mainframe->m_hWnd);
+	if (result == E_ABORT || result == HRESULT_FROM_WIN32(ERROR_CANCELLED) ||
+		result == HRESULT_FROM_WIN32(ERROR_OPERATION_ABORTED) || result == COPYENGINE_E_USER_CANCELLED)
+		return;
+	if (FAILED(result)) {
+		AfxMessageBox(CurLang->delete_failed, MB_OK | MB_ICONEXCLAMATION);
 		return;
 	}
 
-	if (isfolder) {
-		delete fv->selected->source->children[fv->selected->index];
-		fv->selected->source->children[fv->selected->index] = NULL;
-	}
-	ui64 subsize = fv->selected->source->sizes[fv->selected->index];
-	CFolder *folder = fv->selected->source;
-	if (isfolder) folder->size_children -= subsize;
-	else folder->size_self -= subsize;
-	folder = folder->parent;
-	while (folder != NULL) {
-		folder->size_children -= subsize;
-		folder = folder->parent;
-	}
-	fv->selected->source->sizes[fv->selected->index] = 0;
-
+	fv->SelectFolder(nullptr);
+	const auto removed = folder->DelFile(index);
+	ft->numfiles -= removed.files;
+	ft->numfolders -= removed.folders;
+	ft->filespace -= removed.bytes;
+	// Recycling on the same volume need not release any free space.
 	if (m_settings.auto_rescan)
 		OnFileRefresh();
 	else
@@ -309,7 +319,7 @@ void CSpaceMonger::OnFileProperties(void)
 	si.lpVerb = L"properties";
 	si.lpFile = path.c_str();
 	if (!ShellExecuteExW(&si))
-		AfxMessageBox(L"Windows failed to show file properties.");
+		AfxMessageBox(CurLang->properties_failed);
 }
 
 void CSpaceMonger::OnAbout()

@@ -4,7 +4,30 @@
 #include "Lang.h"
 #include "DpiUtil.h"
 
+// No HWND or MFC state crosses threads. A slow shell lookup can outlive
+// the dialog. Its last owner releases the icon even after early cancellation.
+struct DriveLookup {
+	wchar_t path[4] = L"A:\\";
+	SHFILEINFOW info{};
+	LONG ready = 0;
+	~DriveLookup() { if (info.hIcon) DestroyIcon(info.hIcon); }
+};
+
 namespace {
+
+DWORD WINAPI LoadDriveInfo(LPVOID context)
+{
+	std::unique_ptr<std::shared_ptr<DriveLookup>> owner(
+		static_cast<std::shared_ptr<DriveLookup>*>(context));
+	auto& drive = **owner;
+	HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+	if (SUCCEEDED(init)) {
+		SHGetFileInfoW(drive.path, 0, &drive.info, sizeof(drive.info), SHGFI_DISPLAYNAME | SHGFI_ICON);
+		CoUninitialize();
+	}
+	InterlockedExchange(&drive.ready, 1);
+	return 0;
+}
 
 int GetDriveIndex(CListCtrl *list, int item)
 {
@@ -25,36 +48,23 @@ CDriveDialog::CDriveDialog(CWnd* pParent)
 
 BEGIN_MESSAGE_MAP(CDriveDialog, CDialog)
 	//{{AFX_MSG_MAP(CDriveDialog)
+	ON_WM_TIMER()
 	ON_NOTIFY(NM_DBLCLK, IDC_DRIVE_LIST, OnDriveDblClk)
 	//}}AFX_MSG_MAP
 END_MESSAGE_MAP()
 
 void CDriveDialog::OnDriveDblClk(NMHDR *pNotifyStruct, LRESULT *result)
 {
-	CListCtrl *lc = (CListCtrl *)GetDlgItem(IDC_DRIVE_LIST);
-	if (lc == NULL) return;
-	if (lc->GetSelectedCount() != 1) return;
-
-	int i, max = lc->GetItemCount();
-	for (i = 0; i < max; i++) {
-		if (lc->GetItemState(i, LVIS_SELECTED)) {
-			EndDialog(GetDriveIndex(lc, i));
-		}
-	}
+	*result = 0;
+	OnOK();
 }
 
 void CDriveDialog::OnOK()
 {
-	CListCtrl *lc = (CListCtrl *)GetDlgItem(IDC_DRIVE_LIST);
-	if (lc == NULL) EndDialog(-1);
-	if (lc->GetSelectedCount() != 1) return;
-
-	int i, max = lc->GetItemCount();
-	for (i = 0; i < max; i++) {
-		if (lc->GetItemState(i, LVIS_SELECTED)) {
-			EndDialog(GetDriveIndex(lc, i));
-		}
-	}
+	auto list = (CListCtrl*)GetDlgItem(IDC_DRIVE_LIST);
+	if (!list) { EndDialog(-1); return; }
+	int row = list->GetNextItem(-1, LVNI_SELECTED);
+	if (row >= 0) EndDialog(GetDriveIndex(list, row));
 }
 
 void CDriveDialog::OnCancel()
@@ -64,109 +74,53 @@ void CDriveDialog::OnCancel()
 
 BOOL CDriveDialog::OnInitDialog()
 {
-	CWaitCursor wait;
-
 	CDialog::OnInitDialog();
-
-	CDriveInfo driveinfo[26];
-	HIMAGELIST imagelist;
-	int i, index;
-	LVITEMW item = {};
-
-	UINT dpi = SM_GetWindowDpi(m_hWnd);
-	int iconSize = SM_ScaleForDpi(32, dpi);
-	imagelist = ImageList_Create(iconSize, iconSize, ILC_COLOR32 | ILC_MASK, 0, 26);
-
-	CListCtrl *lc = (CListCtrl *)GetDlgItem(IDC_DRIVE_LIST);
-	::SendMessage(lc->m_hWnd, LVM_SETIMAGELIST, (WPARAM)LVSIL_NORMAL, (LPARAM)(HIMAGELIST)imagelist);
-
 	SetWindowText(CurLang->selectdrive);
 	SetDlgItemText(IDOK, CurLang->ok);
 	SetDlgItemText(IDCANCEL, CurLang->cancel);
 
-	lc->InsertColumn(0, L"Name");
-	if (lc != NULL) {
-		lc->SetItemCount(26);
-		index = 0;
-		for (i = 'A'; i <= 'Z'; i++) {
-			driveinfo[i-'A'].LoadDriveInfo(i);
-			if (driveinfo[i-'A'].avail) {
-				ImageList_AddIcon(imagelist, driveinfo[i-'A'].icon);
-				item.mask = LVIF_STATE|LVIF_TEXT|LVIF_IMAGE|LVIF_PARAM;
-				item.iItem = index;
-				item.iSubItem = 0;
-				item.state = 0;
-				item.stateMask = LVIS_SELECTED;
-				item.pszText = driveinfo[i-'A'].longname;
-				item.cchTextMax = (int)wcslen(driveinfo[i-'A'].longname);
-				item.iImage = index;
-				item.lParam = i - 'A';
-				::SendMessageW(lc->m_hWnd, LVM_INSERTITEMW, (WPARAM)0, (LPARAM)(&item));
-				index++;
-			}
-			driveinfo[i-'A'].Free();
-		}
+	auto list = (CListCtrl*)GetDlgItem(IDC_DRIVE_LIST);
+	if (!list) { EndDialog(-1); return FALSE; }
+	int size = SM_ScaleForDpi(32, SM_GetWindowDpi(m_hWnd));
+	// The list control owns the image list (no LVS_SHAREIMAGELISTS).
+	HIMAGELIST images = ImageList_Create(size, size, ILC_COLOR32 | ILC_MASK, 0, 26);
+	ListView_SetImageList(list->m_hWnd, images, LVSIL_NORMAL);
+
+	DWORD drives = GetLogicalDrives();
+	for (int i = 0; i < 26; ++i) {
+		if (!(drives & (1u << i))) continue;
+		auto drive = std::make_shared<DriveLookup>();
+		drive->path[0] = (wchar_t)(L'A' + i);
+		int row = list->InsertItem(list->GetItemCount(), drive->path);
+		if (row < 0) continue;
+		list->SetItemData(row, i);
+		auto context = new std::shared_ptr<DriveLookup>(drive);
+		if (QueueUserWorkItem(LoadDriveInfo, context, WT_EXECUTELONGFUNCTION))
+			lookups[i] = drive;
+		else
+			delete context;
 	}
-	
+	SetTimer(1, 100, nullptr);
 	return TRUE;
 }
 
-//////////////////////////////////////////////////////////////////////////////
-
-CDriveInfo::CDriveInfo()
-	: letter(0), avail(FALSE), icon(NULL), longname(NULL)
+void CDriveDialog::OnTimer(UINT_PTR id)
 {
-}
-
-CDriveInfo::~CDriveInfo()
-{
-	Free();
-}
-
-void CDriveInfo::Free(void)
-{
-	if (longname != NULL) {
-		delete[] longname;
-		longname = NULL;
+	if (id != 1) { CDialog::OnTimer(id); return; }
+	auto list = (CListCtrl*)GetDlgItem(IDC_DRIVE_LIST);
+	bool pending = false;
+	for (int row = 0; row < list->GetItemCount(); ++row) {
+		int i = GetDriveIndex(list, row);
+		if (i < 0 || !lookups[i]) continue;
+		auto& drive = *lookups[i];
+		if (!InterlockedCompareExchange(&drive.ready, 0, 0)) { pending = true; continue; }
+		auto images = ListView_GetImageList(list->m_hWnd, LVSIL_NORMAL);
+		if (images && drive.info.hIcon) {
+			int icon = ImageList_AddIcon(images, drive.info.hIcon);
+			if (icon >= 0) list->SetItem(row, 0, LVIF_IMAGE, nullptr, icon, 0, 0, 0);
+		}
+		if (drive.info.szDisplayName[0]) list->SetItemText(row, 0, drive.info.szDisplayName);
+		lookups[i].reset();
 	}
-	if (icon != NULL) {
-		DestroyIcon(icon);
-		icon = NULL;
-	}
-}
-
-void CDriveInfo::LoadDriveInfo(char let)
-{
-	Free();
-
-	wchar_t name[8];
-	UINT type;
-
-	if (let >= 'a' && let <= 'z') let -= 32;
-	name[0] = (wchar_t)let;
-	name[1] = L':';
-	name[2] = L'\\';
-	name[3] = L'\0';
-
-	type = GetDriveTypeW(name);
-
-	if (type != 0 && type != 1) {
-		SHFILEINFOW fileinfo;
-		memset(&fileinfo, 0, sizeof(SHFILEINFO));
-
-		SHGetFileInfoW(name, 0, &fileinfo, sizeof(SHFILEINFOW),
-			SHGFI_DISPLAYNAME|SHGFI_ICON);
-
-		avail = 1;
-		letter = let;
-		icon = fileinfo.hIcon;
-		longname = new wchar_t[wcslen(fileinfo.szDisplayName)+1];
-		wcscpy_s(longname, wcslen(fileinfo.szDisplayName)+1, fileinfo.szDisplayName);
-	}
-	else {
-		avail = 0;
-		letter = let;
-		icon = NULL;
-		longname = NULL;
-	}
+	if (!pending) KillTimer(id);
 }

@@ -50,28 +50,35 @@ set(SPACEMONGER_SOURCES
   SpaceMonger.manifest
 )
 
-# Keep the MFC setting on the app project only; CMAKE_MFC_FLAG is directory-wide
-# and would also enable MFC on every test target declared below.
+# Build the integration harness with the same MFC, resources and manifest as the app.
+# Keep the standalone unit tests independent of MFC.
 add_executable(SpaceMonger WIN32 ${SPACEMONGER_SOURCES})
-set_property(TARGET SpaceMonger PROPERTY VS_GLOBAL_UseOfMfc "Static")
-# SpaceMonger.manifest declares DPI awareness itself. With UseOfMfc=Static,
-# MSBuild defaults EnableDpiAwareness on and merges its own dpiaware.manifest,
-# adding a second <dpiAware> element that makes Windows refuse to start the
-# app ("side-by-side configuration is incorrect").
-set_property(TARGET SpaceMonger PROPERTY VS_DPI_AWARE "OFF")
-target_include_directories(SpaceMonger PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_compile_definitions(SpaceMonger PRIVATE WIN32 _WINDOWS UNICODE _UNICODE)
-target_compile_options(SpaceMonger PRIVATE /W3 /EHsc /utf-8)
-target_link_libraries(SpaceMonger PRIVATE msimg32)
-target_precompile_headers(SpaceMonger PRIVATE Stdafx.h)
+add_executable(App_test tests/App_test.cpp ${SPACEMONGER_SOURCES})
 set_source_files_properties(PathUtil.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 set_source_files_properties(AsyncScanEngine.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 set_source_files_properties(Folder.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 set_source_files_properties(TreemapLayout.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
-set_target_properties(SpaceMonger PROPERTIES
-  MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"
-)
+foreach(app IN ITEMS SpaceMonger App_test)
+  set_property(TARGET ${app} PROPERTY VS_GLOBAL_UseOfMfc "Static")
+  # SpaceMonger.manifest declares DPI awareness itself. With UseOfMfc=Static,
+  # MSBuild defaults EnableDpiAwareness on and merges its own dpiaware.manifest,
+  # adding a second <dpiAware> element that makes Windows refuse to start the
+  # app ("side-by-side configuration is incorrect").
+  set_property(TARGET ${app} PROPERTY VS_DPI_AWARE "OFF")
+  target_include_directories(${app} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_compile_definitions(${app} PRIVATE WIN32 _WINDOWS UNICODE _UNICODE)
+  target_compile_options(${app} PRIVATE /W3 /EHsc /utf-8)
+  target_link_libraries(${app} PRIVATE msimg32)
+  target_precompile_headers(${app} PRIVATE Stdafx.h)
+  set_target_properties(${app} PROPERTIES
+    MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"
+  )
+endforeach()
 
+foreach(scenario IN ITEMS deletion settings resize counters cancel commit drives)
+  add_test(NAME App_${scenario} COMMAND App_test ${scenario})
+  set_tests_properties(App_${scenario} PROPERTIES TIMEOUT 20 LABELS integration RUN_SERIAL TRUE)
+endforeach()
 
 add_executable(DiskUsage_test
   tests/DiskUsage_test.cpp
@@ -217,6 +224,10 @@ set_target_properties(AsyncScan_test PROPERTIES
   MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"
 )
 add_test(NAME AsyncScan_test COMMAND AsyncScan_test)
+add_test(NAME Scan_startup_failure COMMAND AsyncScan_test startup)
+add_test(NAME Scan_finalize_failure COMMAND AsyncScan_test finalize)
+add_test(NAME Scan_worker_failure COMMAND AsyncScan_test worker)
+set_tests_properties(Scan_startup_failure Scan_finalize_failure Scan_worker_failure PROPERTIES TIMEOUT 20)
 
 # Opt-in benchmark: built explicitly and never registered with CTest or the app.
 add_executable(AsyncScan_benchmark EXCLUDE_FROM_ALL

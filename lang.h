@@ -13,7 +13,7 @@ struct Lang {
 	const wchar_t *report_bug;
 	const wchar_t *open_url_failed_format;
 	const wchar_t *ok, *cancel;
-	const wchar_t *bytes, *kb, *mb, *gb;
+	const wchar_t *bytes, *kb, *mb, *gb, *tb, *pb;
 	const wchar_t *freespace_format;
 	const wchar_t *zoomin, *zoomout, *zoomfull, *run, *del;
 	const wchar_t *opendrive, *rescandrive, *showfreespace;
@@ -41,6 +41,8 @@ struct Lang {
 	const wchar_t *scan_details_summary_format, *scan_details_copy, *scan_unavailable;
 	const wchar_t *ui_scale_label;
 	const wchar_t **ui_scale_names;
+	const wchar_t *del_title, *delete_prompt, *delete_failed, *open_failed, *properties_failed;
+	const wchar_t *logical_size, *disk_size;
 };
 
 struct LangEntry {

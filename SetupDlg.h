@@ -18,7 +18,7 @@ protected:
 	//}}AFX_MSG
 	DECLARE_MESSAGE_MAP()
 
-	void UpdateDialogForNewLanguage(void);
+	void UpdateDialogForNewLanguage(BOOL preserve = FALSE);
 
 	virtual BOOL OnInitDialog();
 	void EnableNameTipButtons(BOOL bEnable);

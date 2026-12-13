@@ -3,6 +3,17 @@
 
 #include "e.h"
 
+struct DiskCapacity {
+	ui64 free, used;
+	int wholeVolume;
+};
+
+inline DiskCapacity ComputeCapacity(ui64 total, ui64 available, ui64 volumeFree)
+{
+	const ui64 free = available < total ? available : total;
+	return {free, total - free, available == volumeFree && available <= total};
+}
+
 // The difference between volume-used space and the bytes represented by the
 // scan is an upper-bound estimate for content the scanner could not account
 // for.  It is only useful for a partial whole-volume scan; callers decide

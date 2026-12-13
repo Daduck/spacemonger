@@ -6,7 +6,7 @@
 LangEntry Langs[] = {
 	{ "us", L"English (US)", &LangUs },
 	{ "uk", L"English (UK/Aust.)", &LangUk },
-	{ "fr", L"Français (Nationale)", &LangFr },
+	{ "fr", L"Français (France)", &LangFr },
 	{ NULL, NULL, NULL },
 };
 
@@ -55,7 +55,7 @@ Lang LangUs = {
 	L"&Report a bug",
 	L"SpaceMonger could not open this URL:\n%s",
 	L"OK", L"Cancel",
-	L"bytes", L"Kb", L"Mb", L"Gb",
+	L"bytes", L"KB", L"MB", L"GB", L"TB", L"PB",
 	L"<Free Space: %d.%d%%>",
 	L"Zoom &In", L"Zoom &Out", L"Zoom &Full", L"&Run / Open", L"&Delete",
 	L"&Open Drive...", L"&Rescan Drive", L"&Show Free Space",
@@ -86,6 +86,10 @@ Lang LangUs = {
 	L"Unavailable (estimate)",
 	L"UI Scale:",
 	uiscalenames,
+	L"Confirm deletion", L"Move this item to the Recycle Bin?\n\n%s\n\nEstimated disk usage: %s",
+	L"Windows could not delete this item.", L"Windows could not open this item.",
+	L"Windows could not show the properties of this item.",
+	L"File size: ", L"On disk (estimate): ",
 };
 
 static const wchar_t *ukcolornames[] = {
@@ -110,7 +114,7 @@ Lang LangUk = {
 	L"&Report a bug",
 	L"SpaceMonger could not open this URL:\n%s",
 	L"OK", L"Cancel",
-	L"bytes", L"Kb", L"Mb", L"Gb",
+	L"bytes", L"KB", L"MB", L"GB", L"TB", L"PB",
 	L"<Free Space: %d.%d%%>",
 	L"Zoom &In", L"Zoom &Out", L"Zoom &Full", L"&Run / Open", L"&Delete",
 	L"&Open Drive...", L"&Rescan Drive", L"&Show Free Space",
@@ -141,5 +145,9 @@ Lang LangUk = {
 	L"Unavailable (estimate)",
 	L"UI Scale:",
 	uiscalenames,
+	L"Confirm deletion", L"Move this item to the Recycle Bin?\n\n%s\n\nEstimated disk usage: %s",
+	L"Windows could not delete this item.", L"Windows could not open this item.",
+	L"Windows could not show the properties of this item.",
+	L"File size: ", L"On disk (estimate): ",
 };
 

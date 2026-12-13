@@ -1,13 +1,13 @@
 # Live Progressive Treemap Rendering During Scan Implementation Plan
 
-> **Implementation status (2026-09-08):** Implemented, with later adjustments:
-> updates use a 250 ms minimum interval and skip unchanged scans. The
-> `<Scanning...>` placeholder was removed. Snapshots copy names into caller-owned
-> storage and clear source pointers; RAII protects borrowed arrays and children
-> when allocation fails. Size calculation and layout hold the tree mutex, so
-> zero throughput impact is an unverified goal, not a guarantee.
-> The original design/steps below are retained as historical context.
-
+> **Implementation status (2026-12-13)**
+>
+> Workers propagate size changes in batches. The UI skips unchanged scans
+> and refreshes at most once every 250 ms. Layout holds the tree mutex.
+> Snapshots own their names and clear source pointers. The scanning
+> placeholder was removed. Canceling a rescan restores the previous result.
+> See the [benchmark](../../LIVE_SCAN_BENCHMARK.md) for measurements.
+> The original record follows for historical context.
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 

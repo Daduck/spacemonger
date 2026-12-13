@@ -68,24 +68,10 @@ SM_UINT64 SM_ChooseDisplayedFileSize(const SM_FILE_SIZE_INFO *info, SM_UINT64 cl
 	return SM_LegacyClusterSize(info->logical_size, cluster_mask, aligned);
 }
 
-typedef DWORD (WINAPI *SM_GetCompressedFileSizeWFunc)(LPCWSTR filename, LPDWORD high_size);
-
-static SM_GetCompressedFileSizeWFunc SM_GetCompressedFileSizeWProc(void)
-{
-	static const SM_GetCompressedFileSizeWFunc get_compressed_size = []() {
-		HMODULE kernel = GetModuleHandleW(L"KERNEL32.DLL");
-		return kernel == NULL ? nullptr
-			: reinterpret_cast<SM_GetCompressedFileSizeWFunc>(GetProcAddress(kernel, "GetCompressedFileSizeW"));
-	}();
-
-	return get_compressed_size;
-}
-
 int SM_LoadFileSizeInfoW(const wchar_t *path, const WIN32_FIND_DATAW *finddata, SM_FILE_SIZE_INFO *info)
 {
 	DWORD high_size = 0;
 	DWORD low_size;
-	SM_GetCompressedFileSizeWFunc get_compressed_size;
 
 	if (path == NULL || finddata == NULL || info == NULL)
 		return 0;
@@ -104,12 +90,8 @@ int SM_LoadFileSizeInfoW(const wchar_t *path, const WIN32_FIND_DATAW *finddata, 
 	if (!SM_ShouldLoadAllocatedSize(info->attributes))
 		return 1;
 
-	get_compressed_size = SM_GetCompressedFileSizeWProc();
-	if (get_compressed_size == NULL)
-		return 1;
-
 	SetLastError(ERROR_SUCCESS);
-	low_size = get_compressed_size(path, &high_size);
+	low_size = GetCompressedFileSizeW(path, &high_size);
 	if (low_size != 0xFFFFFFFFUL || GetLastError() == ERROR_SUCCESS) {
 		info->allocated_size = SM_MakeFileSize(low_size, high_size);
 		info->has_allocated_size = 1;

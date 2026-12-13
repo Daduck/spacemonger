@@ -163,16 +163,22 @@ void CSettingsDialog::OnLang(void)
 	CComboBox *lang = (CComboBox *)GetDlgItem(IDC_LANG);
 	if (lang == NULL) return;
 	int index = lang->GetCurSel();
+	if (index == CB_ERR) return;
 	theApp.m_settings.lang[0] = Langs[index].abbrev[0];
 	theApp.m_settings.lang[1] = Langs[index].abbrev[1];
 	theApp.m_settings.lang[2] = '\0';
 	theApp.m_settings.lang[3] = '\0';
 	CurLang = Langs[index].text;
-	UpdateDialogForNewLanguage();
+	UpdateDialogForNewLanguage(TRUE);
 }
 
-void CSettingsDialog::UpdateDialogForNewLanguage(void)
+void CSettingsDialog::UpdateDialogForNewLanguage(BOOL preserve)
 {
+	// Only the translated lists are rebuilt. Keep the rest of the draft intact.
+	int densityIndex = (int)SendDlgItemMessage(IDC_DENSITY, CB_GETCURSEL);
+	int fileIndex = (int)SendDlgItemMessage(IDC_FILE_COLOR, CB_GETCURSEL);
+	int folderIndex = (int)SendDlgItemMessage(IDC_FOLDER_COLOR, CB_GETCURSEL);
+	int scaleIndex = (int)SendDlgItemMessage(IDC_UI_SCALE, CB_GETCURSEL);
 	CComboBox *lang = (CComboBox *)GetDlgItem(IDC_LANG);
 	if (lang != NULL) lang->ResetContent();
 	CComboBox *density = (CComboBox *)GetDlgItem(IDC_DENSITY);
@@ -232,17 +238,17 @@ void CSettingsDialog::UpdateDialogForNewLanguage(void)
 	if (density != NULL) {
 		for (i = 0; i < 6; i++)
 			density->AddString(CurLang->densitynames[i]);
-		density->SetCurSel(theApp.m_settings.density+3);
+		density->SetCurSel(preserve ? densityIndex : theApp.m_settings.density+3);
 	}
 	if (file_color != NULL) {
 		for (i = 0; i < 12; i++)
 			file_color->AddString(CurLang->colornames[i]);
-		file_color->SetCurSel(theApp.m_settings.file_color);
+		file_color->SetCurSel(preserve ? fileIndex : theApp.m_settings.file_color);
 	}
 	if (folder_color != NULL) {
 		for (i = 0; i < 12; i++)
 			folder_color->AddString(CurLang->colornames[i]);
-		folder_color->SetCurSel(theApp.m_settings.folder_color);
+		folder_color->SetCurSel(preserve ? folderIndex : theApp.m_settings.folder_color);
 	}
 	if (ui_scale != NULL) {
 		static const int kUiScaleValues[] = { 0, 110, 125, 150, 175 };
@@ -252,8 +258,9 @@ void CSettingsDialog::UpdateDialogForNewLanguage(void)
 			ui_scale->AddString(CurLang->ui_scale_names[i]);
 			if (effectiveScale == kUiScaleValues[i]) sel = i;
 		}
-		ui_scale->SetCurSel(sel);
+		ui_scale->SetCurSel(preserve ? scaleIndex : sel);
 	}
+	if (preserve) return;
 	CButton *auto_rescan = (CButton *)GetDlgItem(IDC_AUTO_RESCAN);
 	if (auto_rescan != NULL)
 		auto_rescan->SetCheck(theApp.m_settings.auto_rescan);

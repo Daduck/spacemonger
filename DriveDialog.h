@@ -2,17 +2,12 @@
 #ifndef DRIVEDIALOG_H
 #define DRIVEDIALOG_H
 
-struct CDriveInfo {
-	CDriveInfo();
-	~CDriveInfo();
-	void Free(void);
-	void LoadDriveInfo(char letter);
+#pragma push_macro("bool")
+#undef bool
+#include <memory>
+#pragma pop_macro("bool")
 
-	char letter;
-	BOOL avail;
-	HICON icon;
-	wchar_t *longname;
-};
+struct DriveLookup;
 
 class CDriveDialog : public CDialog {
 public:
@@ -30,7 +25,8 @@ protected:
 	//}}AFX_MSG
 	DECLARE_MESSAGE_MAP()
 
-	CDriveInfo *driveinfo;
+	afx_msg void OnTimer(UINT_PTR id);
+	std::shared_ptr<DriveLookup> lookups[26];
 };
 
 #endif

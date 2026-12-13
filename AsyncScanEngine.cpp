@@ -144,10 +144,13 @@ AsyncScanEngine::~AsyncScanEngine()
 	}
 }
 
-bool AsyncScanEngine::StartScan(const std::wstring& rootPath, ui64 clusterMask, bool aligned, unsigned int threadCount)
+bool AsyncScanEngine::StartScan(const std::wstring& rootPath, ui64 clusterMask, bool aligned, unsigned int threadCount) try
 {
 	if (m_running.load()) return false;
 
+	m_failed.store(false);
+	m_complete.store(false);
+	m_firstError.store(ERROR_SUCCESS);
 	m_rootPath = rootPath;
 	m_clusterMask = clusterMask;
 	m_aligned = aligned;
@@ -169,10 +172,7 @@ bool AsyncScanEngine::StartScan(const std::wstring& rootPath, ui64 clusterMask, 
 	m_layoutMetrics = BenchmarkLockMetrics{};
 #endif
 	m_cancelled.store(false);
-	m_complete.store(false);
-	m_failed.store(false);
 	m_skippedDirectories.store(0);
-	m_firstError.store(ERROR_SUCCESS);
 	{
 		std::lock_guard<std::mutex> lock(m_diagnosticsMutex);
 		m_skippedPaths.clear();
@@ -199,49 +199,60 @@ bool AsyncScanEngine::StartScan(const std::wstring& rootPath, ui64 clusterMask, 
 	}
 
 	m_running.store(true);
-	m_activeWorkers.store(m_numThreads);
+	m_workers.reserve(m_numThreads);
 
 	// Start worker threads
 	m_workers.clear();
 	for (size_t i = 0; i < m_numThreads; ++i) {
 		m_workers.emplace_back(&AsyncScanEngine::WorkerThread, this, i);
+		// Workers cannot exit before a task or stop request is published.
+		m_activeWorkers.fetch_add(1);
 	}
 
 	// Enqueue root task
 	{
 		std::lock_guard<std::mutex> lock(m_queueMutex);
-		m_taskQueue.push(ScanTask{m_rootFolder, m_rootPath, 0});
+		m_taskQueue.emplace(m_rootFolder, m_rootPath, 0);
 		m_pendingTasks.store(1);
 	}
 	m_queueCv.notify_one();
 
 	return true;
+} catch (const std::bad_alloc&) {
+	Abort(true);
+	WaitForCompletion();
+	return false;
+}
+catch (const std::system_error&) {
+	m_firstError.store(ERROR_NO_SYSTEM_RESOURCES);
+	Abort(true);
+	WaitForCompletion();
+	return false;
 }
 
 void AsyncScanEngine::WorkerThread(size_t workerIndex)
 {
 	while (!m_stopWorkers.load()) {
-		ScanTask task;
-		{
-			std::unique_lock<std::mutex> lock(m_queueMutex);
-			m_queueCv.wait(lock, [this]() {
-				return m_stopWorkers.load() || !m_taskQueue.empty();
-			});
+		try {
+			ScanTask task;
+			{
+				std::unique_lock<std::mutex> lock(m_queueMutex);
+				m_queueCv.wait(lock, [this]() {
+					return m_stopWorkers.load() || !m_taskQueue.empty();
+				});
 
-			if (m_stopWorkers.load()) break;
-			if (m_taskQueue.empty()) continue;
+				if (m_stopWorkers.load()) break;
+				if (m_taskQueue.empty()) continue;
 
-			task = m_taskQueue.front();
-			m_taskQueue.pop();
-		}
-
-		if (!m_cancelled.load()) {
-			try {
-				std::wstring currentPath = task.path;
-				ScanSubtree(workerIndex, task.targetFolder, currentPath, task.depth);
-			} catch (const std::bad_alloc&) {
-				Abort(true);
+				task = std::move(m_taskQueue.front());
+				m_taskQueue.pop();
 			}
+
+			if (!m_cancelled.load())
+				ScanSubtree(workerIndex, task.targetFolder, task.path, task.depth);
+		} catch (const std::bad_alloc&) {
+			Abort(true);
+			break;
 		}
 
 		int remaining = --m_pendingTasks;
@@ -484,8 +495,8 @@ void AsyncScanEngine::ScanSubtree(size_t workerIndex, CFolder* folder, std::wstr
 		if (depth < 3 && m_numThreads > 1) {
 			std::lock_guard<std::mutex> lock(m_queueMutex);
 			if (!m_stopWorkers.load() && m_taskQueue.size() < m_numThreads * 2) {
+				m_taskQueue.emplace(p.child, childPath, depth + 1);
 				m_pendingTasks.fetch_add(1);
-				m_taskQueue.push(ScanTask{p.child, childPath, depth + 1});
 				dispatchedAsTask = true;
 			}
 		}
@@ -582,7 +593,7 @@ void AsyncScanEngine::WaitForCompletion()
 	// already attached to the tree, so the tasks can simply be dropped.
 	{
 		std::lock_guard<std::mutex> lock(m_queueMutex);
-		std::queue<ScanTask>().swap(m_taskQueue);
+		while (!m_taskQueue.empty()) m_taskQueue.pop();
 		m_pendingTasks.store(0);
 	}
 
@@ -591,8 +602,12 @@ void AsyncScanEngine::WaitForCompletion()
 		for (auto& arena : m_workerArenas) {
 			m_rootArena.Merge(*arena);
 		}
-		m_rootFolder->Finalize();
-		m_complete.store(true);
+		try {
+			m_rootFolder->Finalize();
+			m_complete.store(true);
+		} catch (const std::bad_alloc&) {
+			Abort(true);
+		}
 	}
 
 	m_running.store(false);
@@ -643,7 +658,7 @@ bool AsyncScanEngine::IsCancelled() const
 CFolder* AsyncScanEngine::DetachResult(CStringArena& targetArena)
 {
 	std::lock_guard<std::mutex> lock(m_treeMutex);
-	if (m_cancelled.load() || m_rootFolder == nullptr) return nullptr;
+	if (!m_complete.load() || m_cancelled.load() || m_rootFolder == nullptr) return nullptr;
 
 	targetArena.Merge(m_rootArena);
 	CFolder* result = m_rootFolder;

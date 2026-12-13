@@ -21,6 +21,10 @@ public:
 	CFolder *Down(unsigned int index);
 	CFolder *Up(void);
 
+private:
+	BOOL Scan(const CString &path, BOOL includespace, CWnd *modalwin);
+	BOOL wholeVolume = FALSE;
+
 protected:
 	CFolder *root, *cur;
 

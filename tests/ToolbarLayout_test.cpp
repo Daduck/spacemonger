@@ -87,8 +87,8 @@ int main()
 		L"Free Space", L"Run or Open", L"Delete", L"Setup", L"About"
 	};
 	static const wchar_t* const kFrLabels[10] = {
-		L"Ouvrir", L"Rouvrir", L"Voir Tout", L"Vromb", L"Démar",
-		L"Espace Libre", L"Exéc", L"Effacer", L"Config", L"De SM"
+		L"Ouvrir", L"Actualiser", L"Vue globale", L"Zoom +", L"Zoom −",
+		L"Espace libre", L"Exécuter", L"Supprimer", L"Options", L"À propos"
 	};
 
 	if (!test_layout_at_dpi(96, kEnLabels)) return 1;
