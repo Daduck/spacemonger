@@ -1,5 +1,5 @@
 
-SpaceMonger Version 1.4.5
+SpaceMonger Version 1.4.6
 -------------------------
 
 
@@ -19,7 +19,7 @@ The latest version of SpaceMonger is always available at its web page:
 SYSTEM REQUIREMENTS
 -------------------
 
-SpaceMonger 1.4.5 is optimized for modern Windows environments. It is intended
+SpaceMonger 1.4.6 is optimized for modern Windows environments. It is intended
 to run on Windows 10, Windows 11, and modern Windows Server editions.
 Because it is a native C++ MFC application, it has virtually zero dependencies
 and remains incredibly lightweight. Any PC capable of running Windows today
@@ -123,6 +123,18 @@ users of the program to give away copies to their friends.
 
 WHAT'S NEW
 ----------
+
+Between 1.4.5 and 1.4.6 (Safer Deletion and More Reliable Scans)
+   * Review the full path and estimated disk usage before deleting an item.
+     Folder totals and counts now update even with automatic rescanning off.
+   * Keep the previous map after a canceled or failed rescan. Recover from
+     allocation failures during scan startup, traversal and final sorting.
+   * Show TB and PB, preserve filename case and distinguish file size from
+     estimated disk usage. Fix quota accounting and large-volume layouts.
+   * Show drive letters immediately while Windows loads names and icons.
+     Avoid a second recursive sort after scanning.
+   * Keep unsaved settings when changing languages, improve French labels
+     and keep selection, toolbar and context menu actions in sync.
 
 Between 1.4.4 and 1.4.5 (High-DPI 4K Support, Unicode UI & Performance)
    * Full Per-Monitor V2 High-DPI support for 4K and mixed-DPI displays:

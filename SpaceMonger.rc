@@ -33,7 +33,7 @@ FONT 8, "MS Sans Serif"
 BEGIN
     DEFPUSHBUTTON   "",IDOK,105,149,50,14
     ICON            ID_SPACEMONGER,IDC_STATIC,7,9,20,20
-    LTEXT           "SpaceMonger Version 1.4.5",IDC_STATIC,37,9,95,10
+    LTEXT           "SpaceMonger Version 1.4.6",IDC_STATIC,37,9,95,10
     LTEXT           "Copyright (C) 1998, 1999, 2000 by Sean Werkema",
                     IDC_STATIC,37,18,168,8
     LTEXT           "",IDC_STATIC_MAINTAINER,37,28,216,9
@@ -294,8 +294,8 @@ IDB_TOOLBAR_ICONS       BITMAP  DISCARDABLE     "res\\toolbar_icons.bmp"
 //
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 1,4,5,0
- PRODUCTVERSION 1,4,5,0
+ FILEVERSION 1,4,6,0
+ PRODUCTVERSION 1,4,6,0
  FILEFLAGSMASK 0x3fL
 #ifdef _DEBUG
  FILEFLAGS 0x1L
@@ -313,14 +313,14 @@ BEGIN
             VALUE "Comments", "Visit https://andedammen.dk/spacemonger for the latest version\0"
             VALUE "CompanyName", "65 Systems\0"
             VALUE "FileDescription", "SpaceMonger Program File\0"
-            VALUE "FileVersion", "1, 4, 5, 0\0"
+            VALUE "FileVersion", "1, 4, 6, 0\0"
             VALUE "InternalName", "SpaceMonger\0"
             VALUE "LegalCopyright", "Copyright (C) 1997-2000 Sean Werkema, (C) 2026 Johnny J. Andersen\0"
             VALUE "LegalTrademarks", "\0"
             VALUE "OriginalFilename", "SpaceMonger.exe\0"
             VALUE "PrivateBuild", "\0"
             VALUE "ProductName", "SpaceMonger\0"
-            VALUE "ProductVersion", "1, 4, 5, 0\0"
+            VALUE "ProductVersion", "1, 4, 6, 0\0"
             VALUE "SpecialBuild", "\0"
         END
     END
