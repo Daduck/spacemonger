@@ -9,6 +9,91 @@
 - [ ] Verify the default browser opens both About links, and
       run the native application on ARM64 hardware.
 
+## Proposed roadmap
+
+These version numbers suggest an order of work. Release scope is still open.
+The proposals draw on [JRpersonal's fork at 7b919dd](https://github.com/JRpersonal/spacemonger/tree/7b919dde593485cebe2e65509f80c99e76244673).
+Invite focused PRs against our current `master`, starting with folder selection.
+Keep our scan engine, cloud and quota accounting, deletion safeguards and
+classic 3D interface. Use an isolated Windows profile when testing the fork.
+Both applications write to the same settings key on startup.
+
+### 1.4.8 — Scan a folder and act on results
+
+- [ ] **Choose a folder or network share.** Add a Folder button to the drive
+      dialog using `IFileOpenDialog` with `FOS_PICKFOLDERS`. Test local folders,
+      mount points, UNC shares and long Unicode paths. For a subfolder, base
+      percentages on scanned usage and omit drive free space from both live
+      and final maps. Restore the previous map, zoom and visible selection
+      if the new scan fails or the user cancels.
+- [ ] **Accept drops from Explorer.** Scan a dropped drive or folder, or the
+      parent of a dropped file. Ignore drops while a scan is active.
+- [ ] **Accept a startup path.** Route `SpaceMonger.exe "D:\My Downloads"`,
+      dropped paths and picker results through the same scan entry point.
+      Test quoted paths, drive roots, missing folders and disconnected shares.
+- [ ] **Show in Explorer.** Select the item in its containing folder from
+      the context menu. Keep the existing double-click behavior.
+- [ ] **Copy path and size.** Offer a plain path and a detailed copy with
+      logical size and estimated disk usage. Exclude synthetic blocks.
+- [ ] **Check version consistency locally.** Compare CMake, executable version
+      resources, the About dialog and `README.TXT` against the intended tag.
+      Test the check with a deliberate mismatch.
+
+### 1.4.9 — Find files and navigate the map
+
+- [ ] **Search by name.** Use Ctrl+F to highlight matches without moving
+      blocks, F3 and Shift+F3 to navigate, and Esc to clear. Show the search
+      scope and reach matches outside the current zoom or inside grouped
+      blocks. Check responsiveness on a large tree and cancel obsolete work.
+- [ ] **Make the folder path clickable.** Let users jump to any ancestor.
+      Clear links when the tree changes. Test clicks during a rescan and
+      keep the current folder visible in narrow windows at 200% scaling.
+- [ ] **Offer file type colors.** Add a legend for video, images, audio,
+      documents, archives, programs and other files. Keep mixed groups
+      neutral and the classic palette as the default.
+- [ ] **Add German.** Adapt the translation to our full settings, toolbar,
+      scan notices and confirmation dialogs. Preserve saved language choices.
+- [ ] **Preview settings immediately.** Cancel must restore all previous
+      values, including colors, density, tooltip settings and language.
+
+### 1.5.0 — Improve live scanning and reporting
+
+- [ ] **Show scan progress in a status bar.** Keep the window responsive,
+      support Esc to cancel and preserve access to skipped-folder details.
+      Test closing the window during slow I/O and finalization.
+- [ ] **Stabilize the live map.** On whole drives with reliable capacity
+      data, keep the free-space block fixed and shrink a separate pending
+      block as scanning progresses. Test geometry and hit targets, then
+      compare throughput with the [live scan benchmark](docs/LIVE_SCAN_BENCHMARK.md).
+- [ ] **Offer a dark palette.** Cover the treemap, borders and tooltips.
+      Preserve classic controls and check contrast in Windows high contrast mode.
+- [ ] **List the largest files and folders.** Rank the current scan by
+      estimated disk usage with a bounded list. Let users locate each result
+      on the map or in Explorer without starting another scan.
+- [ ] **Export the list to CSV.** Use Save As with overwrite confirmation.
+      Include the scan root, scan time, units and partial-result status.
+      Test Unicode, regional separators, quoting, quotas and write failures.
+
+### Ideas to evaluate later
+
+- [ ] Assess headless CSV export after interactive export works. Distinguish
+      partial scans from success and prevent output filename collisions.
+- [ ] Evaluate self-contained HTML reports. Omit excluded paths from the
+      exported data and avoid registering a custom URL protocol.
+- [ ] Consider optional dimming of system folders while keeping totals visible.
+- [ ] Measure the benefit of previewing a previous scan. Any disk cache
+      should require opt-in, identify the volume, show the snapshot date,
+      allow clearing stored paths and always run a fresh scan.
+- [ ] Assess signing costs and WinGet distribution separately. Keep the
+      standalone executable available directly.
+
+### Features to leave out
+
+Keep cleanup of temporary files, browser caches and the Recycle Bin outside
+SpaceMonger. These actions can affect locations beyond the selected scan and
+bypass the deletion lock. Leave out the administrator shortcut, donation
+buttons, wholesale UI replacement and fork-specific release workflows.
+
 ## Version 1.4.7
 
 - [x] Release each replaced info-tip icon and the last icon on view destruction
@@ -123,8 +208,6 @@ the missing language selection guard were already present.
 - [x] **High-DPI Support (Per-Monitor V2) & Classic 3D Character Preservation**
       The application declares PerMonitorV2 and long-path awareness.
       The toolbar retains its beveled buttons and scales icons and text.
-- [ ] **Dark Mode Theme**: Optional Dark Mode palette for the treemap background, borders, and tooltip windows.
-- [ ] **Custom Folder & UNC Path Scanning**: Add modern folder picker (`IFileOpenDialog` with `FOS_PICKFOLDERS`) to support scanning specific folders, mount points, and network shares.
 - [ ] **Filters and Exclusions (Low Priority)**: Add the ability to ignore certain paths (e.g., `.git`, `node_modules`) or filter by file extensions.
 
 ## Project Hygiene
