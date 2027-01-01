@@ -33,7 +33,6 @@ struct TipWndInfo {
 	UINT_PTR nextShowId;
 	HWND owner;
 	int mousex, mousey;
-	int ourmousex, ourmousey;
 };
 
 enum {
@@ -67,12 +66,19 @@ enum {
 
 /***************************************************************************/
 
+static UINT TipDpi(HWND hwnd, const TipWndInfo *info)
+{
+	// A hidden popup may still be on the previous monitor. Measure and
+	// paint against the same DPI as the owner supplying the tip fonts.
+	return SM_GetWindowDpi(info->owner ? info->owner : hwnd);
+}
+
 static HFONT SetBestFont(HWND hwnd, HDC dc, TipWndInfo *info)
 {
 	if (info->font != NULL)
 		return (HFONT)::SelectObject(dc, info->font);
 	if (info->defaultFont == NULL && hwnd != NULL) {
-		info->defaultFont = SM_CreateUiFontForDpi(SM_GetWindowDpi(hwnd), 9);
+		info->defaultFont = SM_CreateUiFontForDpi(TipDpi(hwnd, info), 9);
 	}
 	if (info->defaultFont != NULL)
 		return (HFONT)::SelectObject(dc, info->defaultFont);
@@ -137,7 +143,6 @@ static void StopTip(HWND hwnd, TipWndInfo *info)
 	if (info->hidetimer) ::KillTimer(hwnd, info->hidetimer);
 	info->timer = info->hidetimer = 0;
 	info->mousex = info->mousey = -32768;
-	info->ourmousex = info->ourmousey = -32768;
 	::ShowWindow(hwnd, SW_HIDE);
 }
 
@@ -184,7 +189,6 @@ static LRESULT CALLBACK TipWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM l
 		info->vpadding = 2;
 		info->showdelay = 1000;
 		info->mousex = info->mousey = -32768;
-		info->ourmousex = info->ourmousey = -32768;
 		::SetWindowLongPtr(hwnd, GWLP_USERDATA, (LONG_PTR)info);
 		return 0;
 
@@ -213,7 +217,7 @@ static LRESULT CALLBACK TipWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM l
 			::SetBkMode(dc, TRANSPARENT);
 			::SetTextAlign(dc, TA_TOP|TA_LEFT);
 
-			UINT dpi = SM_GetWindowDpi(hwnd);
+			UINT dpi = TipDpi(hwnd, info);
 			int border = SM_ScaleMin1(1, dpi);
 			int iconGap = SM_ScaleForDpi(4, dpi);
 			int iconVGap = SM_ScaleForDpi(2, dpi);
@@ -289,7 +293,7 @@ static LRESULT CALLBACK TipWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM l
 	case WM_ERASEBKGND:
 		{
 			HDC dc = (HDC)wParam;
-			UINT dpi = SM_GetWindowDpi(hwnd);
+			UINT dpi = TipDpi(hwnd, info);
 			int border = SM_ScaleMin1(1, dpi);
 			
 			RECT rect;
@@ -374,7 +378,7 @@ static LRESULT CALLBACK TipWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM l
 
 		case TW_AUTO_SIZE:
 			{
-				UINT dpi = SM_GetWindowDpi(hwnd);
+				UINT dpi = TipDpi(hwnd, info);
 				int border = SM_ScaleMin1(1, dpi);
 				int iconGap = SM_ScaleForDpi(4, dpi);
 				int iconVGap = SM_ScaleForDpi(2, dpi);
@@ -542,35 +546,9 @@ static LRESULT CALLBACK TipWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM l
 			return 0;
 		}
 
-	case WM_LBUTTONDOWN:
-	case WM_LBUTTONUP:
-	case WM_RBUTTONDOWN:
-	case WM_RBUTTONUP:
-	case WM_MBUTTONDOWN:
-	case WM_MBUTTONUP:
-		{
-			POINT point;
-			point.x = LOWORD(lParam);
-			point.y = HIWORD(lParam);
-			::ClientToScreen(hwnd, &point);
-			::ScreenToClient(info->owner, &point);
-			::SendMessage(info->owner, uMsg, wParam, MAKELPARAM(point.x, point.y));
-		}
-		return 0;
-
-	case WM_MOUSEMOVE:
-		{
-			POINT point;
-			point.x = LOWORD(lParam);
-			point.y = HIWORD(lParam);
-			if (point.x != info->ourmousex || point.y != info->ourmousey) {
-				info->ourmousex = point.x, info->ourmousey = point.y;
-				::ClientToScreen(hwnd, &point);
-				::ScreenToClient(info->owner, &point);
-				::SendMessage(info->owner, uMsg, wParam, MAKELPARAM(point.x, point.y));
-			}
-		}
-		return 0;
+	case WM_NCHITTEST:
+		// Let Windows target the underlying control, including double clicks.
+		return HTTRANSPARENT;
 
 	case WM_TIMER:
 		{
@@ -588,20 +566,13 @@ static LRESULT CALLBACK TipWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM l
 			if (info->autopos) {
 				RECT rect{};
 				if (!::GetWindowRect(hwnd, &rect)) return 0;
-				int offset = SM_ScaleForDpi(16, SM_GetWindowDpi(hwnd));
+				int offset = SM_ScaleForDpi(16, TipDpi(hwnd, info));
 				RECT work = SM_GetMonitorWorkAreaForPoint(point);
-				int tipW = rect.right - rect.left;
-				int tipH = rect.bottom - rect.top;
-				int targetX = point.x + offset;
-				int targetY = point.y + offset;
-				if (targetX + tipW > work.right) targetX = work.right - tipW;
-				if (targetY + tipH > work.bottom) targetY = work.bottom - tipH;
-				if (targetX < work.left) targetX = work.left;
-				if (targetY < work.top) targetY = work.top;
-				if (rect.left != targetX || rect.top != targetY) {
-					::SetWindowPos(hwnd, NULL, targetX, targetY,
-						tipW, tipH, SWP_NOACTIVATE | SWP_NOZORDER);
-					info->ourmousex = info->ourmousey = -32768;
+				POINT target = SM_TipOrigin({point.x + offset, point.y + offset},
+					{rect.right - rect.left, rect.bottom - rect.top}, work);
+				if (rect.left != target.x || rect.top != target.y) {
+					::SetWindowPos(hwnd, NULL, target.x, target.y, 0, 0,
+						SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER);
 				}
 			}
 			::ShowWindow(hwnd, SW_SHOWNOACTIVATE);
@@ -744,18 +715,9 @@ void CTipWnd::PushOnScreen(void)
 {
 	CRect rect;
 	GetWindowRect(&rect);
-	RECT work = SM_GetMonitorWorkAreaForRect(rect);
-	int w = rect.Width();
-	int h = rect.Height();
-	if (rect.right > work.right)
-		rect.left = work.right - w, rect.right = work.right;
-	if (rect.bottom > work.bottom)
-		rect.top = work.bottom - h, rect.bottom = work.bottom;
-	if (rect.left < work.left)
-		rect.left = work.left, rect.right = work.left + w;
-	if (rect.top < work.top)
-		rect.top = work.top, rect.bottom = work.top + h;
-	SetWindowPos(NULL, rect.left, rect.top, w, h,
+	RECT work = SM_GetMonitorWorkAreaForPoint(rect.TopLeft());
+	POINT target = SM_TipOrigin(rect.TopLeft(), rect.Size(), work);
+	SetWindowPos(NULL, target.x, target.y, 0, 0,
 		SWP_NOACTIVATE|SWP_NOZORDER|SWP_NOSIZE);
 }
 

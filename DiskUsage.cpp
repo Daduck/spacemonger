@@ -34,6 +34,10 @@ static int SM_IsCloudPlaceholder(DWORD attributes)
 
 int SM_ShouldLoadAllocatedSize(DWORD attributes)
 {
+	// Enumeration marks wholly virtual entries with RECALL_ON_OPEN.
+	// Even a metadata open can cause the provider to fetch such an entry.
+	if (attributes & FILE_ATTRIBUTE_RECALL_ON_OPEN) return 0;
+
 	DWORD flags =
 		FILE_ATTRIBUTE_COMPRESSED |
 		FILE_ATTRIBUTE_REPARSE_POINT |
@@ -82,6 +86,9 @@ int SM_LoadFileSizeInfoW(const wchar_t *path, const WIN32_FIND_DATAW *finddata, 
 	info->attributes = finddata->dwFileAttributes;
 	info->has_allocated_size = 0;
 
+	if (!SM_ShouldLoadAllocatedSize(info->attributes))
+		return 1;
+
 	if (SM_IsCloudPlaceholder(info->attributes)) {
 		// Unpinned and partially hydrated files can still occupy disk space.
 		// Query local metadata only, without following a reparse point, reading
@@ -100,9 +107,6 @@ int SM_LoadFileSizeInfoW(const wchar_t *path, const WIN32_FIND_DATAW *finddata, 
 		}
 		return 1;
 	}
-
-	if (!SM_ShouldLoadAllocatedSize(info->attributes))
-		return 1;
 
 	SetLastError(ERROR_SUCCESS);
 	low_size = GetCompressedFileSizeW(path, &high_size);

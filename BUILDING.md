@@ -82,15 +82,15 @@ timeout.
 | `App_deletion` | Nested file and folder removal and ancestor totals in memory |
 | `App_resize` | Selection, title and menu updates, confirmation and simulated shell results |
 | `App_settings` | Color bounds, density choices, missing selections, language changes and Cancel |
-| `App_navigation` | Tooltip delays and icons, translated labels, double-click targeting and restoring zoom and selection after cancellation |
-| `App_about` | Both link handlers and localized failure messages for all three language choices, with a simulated browser failure |
+| `App_navigation` | Monitor placement and UI scale, tooltip hit testing, delays and icons, translated labels, double-click targeting, cancellation and closing the frame mid-scan |
+| `App_about` | Localized button labels, clicks and failure messages in the About dialog for all three language choices, with a simulated browser failure |
 | `App_counters` | File and folder counts above 32 bits |
 | `App_cancel` | Retention of the previous tree and path when a scan is cancelled |
 | `App_commit` | Scanning a temporary file, removing it and rescanning the empty directory |
 | `App_drives` | Drive letters, visible icons before and after the system drive lookup, and selection |
 
 The navigation and About cases intercept file and browser launches.
-The deletion scenarios never submit a real shell delete. `App_commit` creates
+The CTest scenarios never submit a real shell delete. `App_commit` creates
 and removes its own temporary file and directory.
 Run just the integration cases with `ctest --preset vs2022-x64-debug -L integration`.
 
@@ -98,8 +98,10 @@ Scanner regression tests create temporary directories, including a Unicode-named
 folder and files checked for exact names, and an access-denied fixture whose
 permissions are restored before cleanup. They cover missing and empty roots,
 partial scans, cancellation, stopping with work pending, timestamp handling
-and snapshot lifetime. Disk usage tests include simulated cloud attributes
-and a local allocation lookup. Separate fault-injection
+and snapshot lifetime. An anonymous Windows pipe exercises synchronous I/O
+interruption during a read and cancellation just before it starts. Disk usage
+tests combine simulated cloud attributes with sparse and compressed files
+where supported by the temporary volume. Separate fault-injection
 cases exercise startup allocations, worker failure and final sorting. Each
 checks that the same engine can start another scan after failure.
 Run with a bounded timeout when investigating hangs:
@@ -121,6 +123,13 @@ user's SpaceMonger registry settings. Use `-ManifestOnly` to skip startup.
 
 ## Interactive checks
 
+- To exercise the Windows Recycle Bin, run
+  `.\build\vs2022-x64\Release\App_test.exe recycle` on a local fixed drive
+  with recycling enabled. This opt-in case creates its own temporary file,
+  checks USER object counts over 256 shell icon lookups and confirms only
+  the application's prompt for that file. It checks deletion, the updated
+  map and the rescan. Check the Recycle Bin for `SpaceMonger-QA.txt` from
+  the printed fixture directory. Windows may show additional prompts.
 - Scan a drive, zoom in, select a file and cancel a reload. Check the
   previous zoom and selection. Repeat with a slow drive and compare a
   failed root with a partial scan.

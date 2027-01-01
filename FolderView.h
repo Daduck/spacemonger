@@ -53,6 +53,7 @@ public:
 	void UpdateTitleBar(void);
 	void RecreateFonts(void);
 	void OnDpiChanged(UINT newDpi);
+	void ResetTips();
 
 	HMENU CreateItemMenu();
 	void SelectFolder(const TreemapNode *cur);
@@ -90,7 +91,6 @@ protected:
 	void AnimateBox(const CRect &start, const CRect &end);
 	void SetupInfoTip(const TreemapNode *cur);
 	void SetupNameTip(const TreemapNode *cur);
-	void ResetTips();
 	void SetInfoTipIcon(HICON icon);
 	virtual void RunSelectedFile();
 	void SetNameTipFont(HFONT font);

@@ -86,8 +86,7 @@ static void CreateDummyFile(const std::wstring& filePath, size_t sizeBytes)
 	}
 }
 
-// Exercise timing-sensitive boundaries without relying on I/O latency or the
-// scheduler. These engines are idle and owned only by the calling test thread.
+// Exercise timing-sensitive boundaries without relying on remote storage.
 struct AsyncScanTestAccess {
 	static int test_pending_root_at_stop()
 	{
@@ -118,6 +117,81 @@ struct AsyncScanTestAccess {
 		progress = failed.GetProgress();
 		CHECK(progress.isFailed && !progress.isCancelled);
 		CHECK(progress.firstError == ERROR_NOT_ENOUGH_MEMORY);
+		return 1;
+	}
+
+	enum class StopWhen { ReadPending, BeforeRead, FatalError };
+
+	static int test_blocked_root(StopWhen when)
+	{
+		// Only replace FindFirstFileExW. A synchronous read on an empty local
+		// pipe must be interrupted by the engine's real CancelSynchronousIo.
+		HANDLE reader{}, writer{};
+		CHECK(CreatePipe(&reader, &writer, nullptr, 0));
+		std::atomic<bool> entered{false}, allowRead{when == StopWhen::ReadPending};
+		DWORD readError = ERROR_SUCCESS;
+		AsyncScanEngine engine;
+		engine.m_rootLookup = [&](LPCWSTR, WIN32_FIND_DATAW*) -> HANDLE {
+			entered.store(true);
+			const auto timeout = GetTickCount64() + 5000;
+			while (!allowRead.load() && GetTickCount64() < timeout) Sleep(1);
+			char byte;
+			DWORD count = 0;
+			if (!ReadFile(reader, &byte, 1, &count, nullptr)) readError = GetLastError();
+			SetLastError(readError);
+			return INVALID_HANDLE_VALUE;
+		};
+		if (!engine.StartScan(L"root", 0, false, 1)) {
+			CloseHandle(writer);
+			CloseHandle(reader);
+			CHECK(false);
+		}
+
+		// If cancellation regresses, closing the writer unblocks the read with
+		// ERROR_BROKEN_PIPE instead of hanging the test or reporting success.
+		std::atomic<bool> joined{false};
+		std::thread watchdog([&] {
+			const auto timeout = GetTickCount64() + 5000;
+			while (!joined.load() && GetTickCount64() < timeout) Sleep(2);
+			CloseHandle(writer);
+		});
+		const auto deadline = GetTickCount64() + 3000;
+		while (!entered.load() && GetTickCount64() < deadline) Sleep(1);
+		BOOL pending = FALSE;
+		if (when == StopWhen::ReadPending) {
+			while (GetTickCount64() < deadline &&
+				GetThreadIOPendingFlag(engine.m_workers.front().native_handle(), &pending) && !pending)
+				Sleep(1);
+		}
+		if (when == StopWhen::FatalError) engine.Abort(ERROR_NOT_ENOUGH_MEMORY);
+		else engine.Cancel();
+		// In the ordinary pending-I/O case, Cancel itself must release the
+		// worker before the UI calls WaitForCompletion.
+		const bool stopped = when != StopWhen::ReadPending ||
+			WaitForSingleObject(engine.m_workers.front().native_handle(), 1500) == WAIT_OBJECT_0;
+		// Simulate reaching ReadFile just after the caller cancelled or a
+		// different worker aborted. No second Cancel is issued by the test.
+		allowRead.store(true);
+		engine.WaitForCompletion();
+		joined.store(true);
+		watchdog.join();
+		CloseHandle(reader);
+
+		CHECK(when != StopWhen::ReadPending || (pending && stopped));
+		CHECK(entered.load() && readError == ERROR_OPERATION_ABORTED);
+		CHECK(engine.IsFinished() && !engine.IsScanning());
+		const auto progress = engine.GetProgress();
+		CHECK(!progress.isComplete && !progress.isPartial && !progress.skippedDirectories);
+		CHECK(engine.GetSkippedDirectories().empty());
+		if (when == StopWhen::FatalError) {
+			CHECK(progress.isFailed && !progress.isCancelled);
+			CHECK(progress.firstError == ERROR_NOT_ENOUGH_MEMORY);
+		} else {
+			CHECK(progress.isCancelled && !progress.isFailed);
+			CHECK(progress.firstError == ERROR_SUCCESS);
+		}
+		CStringArena arena;
+		CHECK(!engine.DetachResult(arena));
 		return 1;
 	}
 };
@@ -923,6 +997,9 @@ int main(int argc, char** argv)
 	if (argc == 2) return test_scan_allocation_errors(argv[1]) ? 0 : 1;
 	if (!AsyncScanTestAccess::test_pending_root_at_stop()) return 1;
 	if (!AsyncScanTestAccess::test_error_precedence()) return 1;
+	for (const auto when : {AsyncScanTestAccess::StopWhen::ReadPending,
+		AsyncScanTestAccess::StopWhen::BeforeRead, AsyncScanTestAccess::StopWhen::FatalError})
+		if (!AsyncScanTestAccess::test_blocked_root(when)) return 1;
 	if (!test_volume_scan_and_early_stop()) return 1;
 	if (!test_missing_scan_root_is_not_success()) return 1;
 	if (!test_empty_scan_root_is_success()) return 1;

@@ -2,11 +2,11 @@
 
 ## Next
 
-- [ ] Check the toolbar overflow menu, skipped-folder notice and tooltip
-      placement while moving between monitors with different DPI settings.
+- [ ] Visually check the toolbar overflow menu and tooltip placement while
+      dragging a window between monitors with different DPI settings.
 - [ ] Verify cancellation on a slow or disconnected drive and compare
       cloud file estimates with locally cached data on a real provider.
-- [ ] Verify browser launches and shell actions on disposable data, and
+- [ ] Verify the default browser opens both About links, and
       run the native application on ARM64 hardware.
 
 ## Unreleased
@@ -21,8 +21,13 @@
       and let `RequestStop()` drain pending work.
 - [x] Restore zoom and visible selection after a failed or cancelled rescan.
       Run or open the file under the double-click.
-- [x] Use reported local allocation for offline, unpinned and recall-marked
+- [x] Skip metadata opens for virtual files marked `RECALL_ON_OPEN`.
+      Use reported allocation for other offline, unpinned and recall-on-data-access
       files. Count zero bytes when allocation metadata is unavailable.
+- [x] Retry cancellation if synchronous I/O starts during shutdown. Stop
+      accessing the view and frame if the window closes during a scan.
+- [x] Position tips on the monitor containing the anchor, use the owner's DPI
+      and pass mouse clicks through to the underlying view.
 - [x] Validate colors, retain valid settings when a combo box has no
       selection and offer all seven density levels. Check frame, view and
       palette creation before use.

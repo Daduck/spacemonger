@@ -346,8 +346,10 @@ void AsyncScanEngine::ScanSubtree(size_t workerIndex, CFolder* folder, std::wstr
 	WIN32_FIND_DATAW finddata;
 	std::wstring::size_type baseLength = PathUtil::AppendComponent(path, L"*.*");
 
-	HANDLE handle = FindFirstFileExW(path.c_str(), FindExInfoBasic, &finddata,
-		FindExSearchNameMatch, NULL, FIND_FIRST_EX_LARGE_FETCH);
+	HANDLE handle = depth == 0 && m_rootLookup
+		? m_rootLookup(path.c_str(), &finddata)
+		: FindFirstFileExW(path.c_str(), FindExInfoBasic, &finddata,
+			FindExSearchNameMatch, NULL, FIND_FIRST_EX_LARGE_FETCH);
 	DWORD enumerationError = handle == INVALID_HANDLE_VALUE ? GetLastError() : ERROR_SUCCESS;
 	// Always close the enumeration handle, including allocation exceptions.
 	struct FindHandle {
@@ -642,6 +644,13 @@ void AsyncScanEngine::WaitForCompletion()
 
 	for (auto& worker : m_workers) {
 		if (worker.joinable()) {
+			// A worker can start synchronous I/O just after Cancel checked its
+			// handle. Retry while joining, including on fatal worker shutdown,
+			// where there may be no UI loop issuing further cancellations.
+			if (m_cancelled.load()) {
+				while (WaitForSingleObject(worker.native_handle(), 25) == WAIT_TIMEOUT)
+					CancelSynchronousIo(worker.native_handle());
+			}
 			worker.join();
 		}
 	}

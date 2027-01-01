@@ -318,6 +318,11 @@ void CMainFrame::OnWindowPosChanged(WINDOWPOS *wp)
 {
 	CFrameWnd::OnWindowPosChanged(wp);
 
+	// A move without a resize leaves the top-level tip popups at their old
+	// screen positions. Rebuild them on the next hover, keeping selection.
+	if (!(wp->flags & SWP_NOMOVE) && theApp.m_view && ::IsWindow(theApp.m_view->GetSafeHwnd()))
+		static_cast<CFolderView*>(theApp.m_view)->ResetTips();
+
 	WINDOWPLACEMENT w;
 	w.length = sizeof(WINDOWPLACEMENT);
 	::GetWindowPlacement(m_hWnd, &w);

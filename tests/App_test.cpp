@@ -6,6 +6,7 @@
 #include "DriveDialog.h"
 #include "AsyncScanEngine.h"
 #include "AboutDialog.h"
+#include "DpiUtil.h"
 
 #define EXPECT(x) do { if (!(x)) { fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #x); ++failures; } } while (0)
 static int failures;
@@ -102,12 +103,19 @@ class AboutProbe : public CAboutDialog {
 		expected.Format(CurLang->open_url_failed_format, url);
 		EXPECT(error == expected);
 	}
-public:
-	void CheckLinks() {
-		OnProjectWebsite();
+	BOOL OnInitDialog() override {
+		CAboutDialog::OnInitDialog();
+		CString label;
+		GetDlgItemText(IDC_PROJECT_WEBSITE, label);
+		EXPECT(label == CurLang->project_website);
+		GetDlgItemText(IDC_REPORT_BUG, label);
+		EXPECT(label == CurLang->report_bug);
+		SendDlgItemMessage(IDC_PROJECT_WEBSITE, BM_CLICK);
 		CheckError(L"https://andedammen.dk/spacemonger");
-		OnReportBug();
+		SendDlgItemMessage(IDC_REPORT_BUG, BM_CLICK);
 		CheckError(L"https://github.com/Daduck/spacemonger/issues");
+		EndDialog(IDOK);
+		return FALSE;
 	}
 };
 
@@ -115,7 +123,7 @@ static void TestAbout()
 {
 	for (auto lang = Langs; lang->name; ++lang) {
 		CurLang = lang->text;
-		AboutProbe().CheckLinks();
+		EXPECT(AboutProbe().DoModal() == IDOK);
 	}
 }
 
@@ -331,6 +339,8 @@ public:
 	void RunSelectedFile() override { if (selected) opened = BuildItemPathW(selected); }
 
 	void CheckTips() {
+		EXPECT(m_infotipwnd.SendMessage(WM_NCHITTEST) == HTTRANSPARENT);
+		EXPECT(m_nametipwnd.SendMessage(WM_NCHITTEST) == HTTRANSPARENT);
 		theApp.m_settings.infotip_delay = 40000;
 		theApp.m_settings.nametip_delay = 99999;
 		OnUpdate(GetDocument());
@@ -351,6 +361,22 @@ public:
 		EXPECT(!m_infotipwnd.IsWindowEnabled() && !m_nametipwnd.IsWindowEnabled());
 	}
 
+	void CheckShellIcons() {
+		if (m_layoutNodes.size() != 1) { EXPECT(false); return; }
+		const auto item = &m_layoutNodes.front();
+		SetupInfoTip(item);
+		EXPECT(m_tipIcon != nullptr);
+		auto process = GetCurrentProcess();
+		const auto before = GetGuiResources(process, GR_USEROBJECTS);
+		for (int i = 0; i < 256; ++i) SetupInfoTip(item);
+		const auto after = GetGuiResources(process, GR_USEROBJECTS);
+		printf("USER objects before and after 256 shell icon lookups: %lu / %lu\n", before, after);
+		EXPECT(before && after <= before + 2);
+		theApp.m_settings.infotip_flags &= ~TIP_ICON;
+		SetupInfoTip(item);
+		EXPECT(!m_tipIcon && !m_infotipwnd.GetIcon(TRUE));
+	}
+
 	void ClickAdjacentFiles() {
 		if (m_layoutNodes.size() != 2) { EXPECT(false); return; }
 		auto& a = m_layoutNodes[0];
@@ -361,6 +387,28 @@ public:
 		EXPECT(selected == &b && opened == BuildItemPathW(&b));
 	}
 };
+
+static BOOL CALLBACK CheckMonitor(HMONITOR monitor, HDC, LPRECT, LPARAM data)
+{
+	auto frame = reinterpret_cast<CMainFrame*>(data);
+	MONITORINFO info{ sizeof(info) };
+	if (!GetMonitorInfo(monitor, &info)) { EXPECT(false); return TRUE; }
+	const auto& work = info.rcWork;
+	EXPECT(frame->SetWindowPos(nullptr, work.left + 5, work.top + 5, 360, 300, SWP_NOZORDER | SWP_NOACTIVATE));
+	EXPECT(MonitorFromWindow(frame->m_hWnd, MONITOR_DEFAULTTONULL) == monitor);
+	printf("Monitor at (%ld,%ld), DPI %u\n", work.left, work.top, SM_GetWindowDpi(frame->m_hWnd));
+	for (int scale : {100, 125, 150, 175}) {
+		theApp.m_settings.ui_scale = scale;
+		frame->ApplyUiScale();
+		CRect client, notice;
+		frame->GetClientRect(client);
+		frame->GetDlgItem(IDC_SCAN_NOTICE)->GetWindowRect(notice);
+		frame->ScreenToClient(notice);
+		EXPECT(notice.left > 0 && notice.right <= client.right && notice.Width() > 0);
+		EXPECT(notice.top >= 0 && notice.bottom <= client.bottom && notice.Height() > 0);
+	}
+	return TRUE;
+}
 
 static void TestNavigation()
 {
@@ -391,6 +439,10 @@ static void TestNavigation()
 	EXPECT(actual == expected);
 	frame->GetSystemMenu(FALSE)->GetMenuString(ID_APP_ABOUT, actual, MF_BYCOMMAND);
 	EXPECT(actual.Find(CurLang->about_spacemonger) >= 0);
+	EXPECT(EnumDisplayMonitors(nullptr, nullptr, CheckMonitor, reinterpret_cast<LPARAM>(frame)));
+	theApp.m_settings.ui_scale = 0;
+	frame->MoveWindow(0, 0, 800, 600);
+	frame->ApplyUiScale();
 	frame->ClearScanNotice();
 	view.ZoomIn(view.GetDisplayFolderFromPoint(CPoint(1,1)));
 	EXPECT(view.zoomlevel == 1);
@@ -401,31 +453,100 @@ static void TestNavigation()
 	theApp.ScanDrive(L".\\");
 	EXPECT(doc.GetRoot() == root && view.zoomlevel == 1);
 	EXPECT(view.selected && view.BuildItemPathW(view.selected) == view.opened);
+	// Closing the main frame during a rescan releases the frame inside the
+	// message pump. ScanDrive must not try to rebuild the destroyed view.
+	theApp.m_pMainWnd = frame;
+	EXPECT(frame->PostMessage(WM_CLOSE));
+	theApp.ScanDrive(L".\\");
+	EXPECT(!theApp.m_pMainWnd && !view.GetSafeHwnd() && !view.GetDocument());
+	EXPECT(doc.GetRoot() == root);
+}
+
+// Only the explicit "recycle" mode submits a real file to the Windows shell.
+// Never accept a path from the command line or approve a shell prompt.
+static CString fixturePath;
+static LRESULT CALLBACK ConfirmFixture(int code, WPARAM w, LPARAM l)
+{
+	if (code == HCBT_ACTIVATE && !fixturePath.IsEmpty()) {
+		const HWND window = (HWND)w;
+		wchar_t title[128]{}, text[1024]{};
+		::GetWindowText(window, title, _countof(title));
+		::GetDlgItemText(window, 0xffff, text, _countof(text));
+		if (::GetWindow(window, GW_OWNER) == theApp.m_mainframe->m_hWnd &&
+			!wcscmp(title, CurLang->del_title) && wcsstr(text, fixturePath.GetString())) {
+			fixturePath.Empty();
+			::PostMessage(::GetDlgItem(window, IDYES), BM_CLICK, 0, 0);
+		}
+	}
+	return CallNextHookEx(nullptr, code, w, l);
+}
+
+static void TestRecycle(Document& doc, const CString& file)
+{
+	InitTipWnd(AfxGetInstanceHandle());
+	auto frame = new CMainFrame;
+	NavigationProbe view;
+	theApp.m_mainframe = frame;
+	theApp.m_view = &view;
+	theApp.m_document = &doc;
+	EXPECT(frame->CFrameWnd::Create(nullptr, L"Test", WS_OVERLAPPEDWINDOW, CRect(0,0,800,600)));
+	EXPECT(view.Create(frame, TRUE));
+	view.SetDocument(&doc);
+	view.CheckShellIcons();
+	view.SelectFolder(view.GetDisplayFolderFromPoint(CPoint(120,120)));
+	if (view.selected && view.BuildItemPathW(view.selected) == file.GetString() && !failures) {
+		fixturePath = file;
+		auto hook = SetWindowsHookEx(WH_CBT, ConfirmFixture, nullptr, GetCurrentThreadId());
+		EXPECT(hook);
+		if (hook) {
+			theApp.OnFileDelete();
+			UnhookWindowsHookEx(hook);
+		}
+		EXPECT(fixturePath.IsEmpty());
+		EXPECT(GetFileAttributes(file) == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND);
+		EXPECT(!view.selected && !doc.numfiles && !doc.filespace && !doc.GetRoot()->cur);
+	} else EXPECT(false);
 	view.SetDocument(nullptr);
 	view.DestroyWindow();
 	frame->DestroyWindow();
+	theApp.m_view = nullptr;
+	theApp.m_mainframe = nullptr;
+	theApp.m_document = nullptr;
 }
 
-static void TestCommit()
+static void TestCommit(bool recycle = false)
 {
 	wchar_t temp[MAX_PATH]{}, unique[MAX_PATH]{};
 	DWORD length = GetTempPath(MAX_PATH, temp);
+	if (recycle) {
+		wchar_t volume[MAX_PATH]{};
+		if (!length || length >= MAX_PATH || !GetVolumePathName(temp, volume, MAX_PATH) ||
+			GetDriveType(volume) != DRIVE_FIXED) { EXPECT(false); return; }
+	}
 	if (!length || length >= MAX_PATH || !GetTempFileName(temp, L"sma", 0, unique) ||
 		!DeleteFile(unique) || !CreateDirectory(unique, nullptr)) { EXPECT(false); return; }
 	CString path = CString(unique) + L"\\";
-	CString file = path + L"EXACT.TXT";
+	CString file = path + (recycle ? L"SpaceMonger-QA.txt" : L"EXACT.TXT");
 	HANDLE handle = CreateFile(file, GENERIC_WRITE, 0, nullptr, CREATE_NEW, 0, nullptr);
 	if (handle == INVALID_HANDLE_VALUE) { RemoveDirectory(unique); EXPECT(false); return; }
 	DWORD written = 0;
 	EXPECT(WriteFile(handle, "abc", 3, &written, nullptr) && written == 3);
 	CloseHandle(handle);
 	Document doc;
-	EXPECT(doc.LoadTree(path, TRUE, nullptr));
+	EXPECT(doc.LoadTree(path, !recycle, nullptr));
 	EXPECT(doc.numfiles == 1 && doc.numfolders == 0 && doc.m_path == path);
 	auto root = doc.GetRoot();
-	EXPECT(root && root->cur == 2 && root->SizeTotal() == doc.filespace + doc.freespace);
-	EXPECT(root && root->cur && !wcscmp(root->names[0], L"EXACT.TXT"));
-	EXPECT(DeleteFile(file));
+	if (recycle) {
+		printf("Fixture directory: %ls\n", unique);
+		fflush(stdout);
+		EXPECT(root && root->cur == 1 && root->SizeTotal() == doc.filespace && doc.filespace > 0);
+		if (!failures) TestRecycle(doc, file);
+		if (failures) DeleteFile(file);
+	} else {
+		EXPECT(root && root->cur == 2 && root->SizeTotal() == doc.filespace + doc.freespace);
+		EXPECT(root && root->cur && !wcscmp(root->names[0], L"EXACT.TXT"));
+		EXPECT(DeleteFile(file));
+	}
 	EXPECT(doc.LoadTree(doc.m_path, FALSE, nullptr));
 	EXPECT(doc.GetRoot() && !doc.GetRoot()->cur && !doc.numfiles);
 	EXPECT(RemoveDirectory(unique));
@@ -438,6 +559,16 @@ static void TestCancel()
 	EXPECT(SetTimer(nullptr, 0, 10, CancelTimer));
 	Sleep(20);
 	EXPECT(!doc.LoadTree(L".\\", TRUE, nullptr));
+	EXPECT(doc.GetRoot() == previous && doc.m_path == L"X:\\");
+
+	// A posted quit request without window destruction is a separate path.
+	// It must reach the outer message loop with its original exit code.
+	PostQuitMessage(7);
+	EXPECT(!doc.LoadTree(L".\\", TRUE, nullptr));
+	MSG message{};
+	while (PeekMessage(&message, nullptr, 0, 0, PM_REMOVE))
+		if (message.message == WM_QUIT) break;
+	EXPECT(message.message == WM_QUIT && message.wParam == 7);
 	EXPECT(doc.GetRoot() == previous && doc.m_path == L"X:\\");
 }
 
@@ -454,6 +585,7 @@ int main(int argc, char** argv)
 	else if (!strcmp(argv[1], "resize")) TestResize();
 	else if (!strcmp(argv[1], "counters")) TestCounters();
 	else if (!strcmp(argv[1], "commit")) TestCommit();
+	else if (!strcmp(argv[1], "recycle")) TestCommit(true);
 	else if (!strcmp(argv[1], "cancel")) TestCancel();
 	else return 2;
 	return failures ? 1 : 0;

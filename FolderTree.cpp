@@ -60,6 +60,7 @@ BOOL CFolderTree::LoadTree(const CString &path, BOOL includespace, CWnd *modalwi
 BOOL CFolderTree::Scan(const CString &path, BOOL includespace, CWnd *modalwin)
 {
 	CMainFrame *frame = (CMainFrame *)theApp.m_mainframe;
+	const HWND owner = modalwin ? modalwin->GetSafeHwnd() : nullptr;
 	CFolderDialog dialog;
 	if (!dialog.Create(IDD_SCAN_DIALOG, modalwin)) return FALSE;
 	dialog.Reset();
@@ -88,12 +89,18 @@ BOOL CFolderTree::Scan(const CString &path, BOOL includespace, CWnd *modalwin)
 			if (msg.message == WM_QUIT) {
 				engine.Cancel();
 				engine.WaitForCompletion();
-				dialog.DestroyWindow();
+				if (::IsWindow(dialog.GetSafeHwnd())) dialog.DestroyWindow();
 				::PostQuitMessage((int)msg.wParam);
 				return 0;
 			}
 			::TranslateMessage(&msg);
 			::DispatchMessage(&msg);
+			if (owner && !::IsWindow(owner)) {
+				engine.Cancel();
+				engine.WaitForCompletion();
+				if (::IsWindow(dialog.GetSafeHwnd())) dialog.DestroyWindow();
+				return 0; // Leave the frame's WM_QUIT for the main loop.
+			}
 		}
 		return 1;
 	};
@@ -145,7 +152,9 @@ BOOL CFolderTree::Scan(const CString &path, BOOL includespace, CWnd *modalwin)
 	engine.RequestStop();
 	while (!engine.IsFinished()) {
 		if (!pumpMessages()) return 0;
-		if (dialog.cancelled) engine.Cancel();
+		// A fatal error on one worker must also interrupt siblings blocked in I/O.
+		// Keep retrying for calls that began just after the previous cancellation.
+		if (dialog.cancelled || engine.HasFailed()) engine.Cancel();
 		::Sleep(10);
 	}
 

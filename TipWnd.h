@@ -118,6 +118,17 @@ inline int SM_TipDelay(LPARAM delay)
 	return delay < 1 ? 1 : delay > 99999 ? 99999 : static_cast<int>(delay);
 }
 
+// Keep the anchor on its own monitor, even when most of a long tip would
+// otherwise extend onto the next one. Show the start of oversized content.
+inline POINT SM_TipOrigin(POINT anchor, SIZE size, const RECT& work)
+{
+	if (anchor.x > work.right - size.cx) anchor.x = work.right - size.cx;
+	if (anchor.y > work.bottom - size.cy) anchor.y = work.bottom - size.cy;
+	if (anchor.x < work.left) anchor.x = work.left;
+	if (anchor.y < work.top) anchor.y = work.top;
+	return anchor;
+}
+
 extern "C" {
 #endif
 

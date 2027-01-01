@@ -29,9 +29,11 @@ use the **»** menu to reach hidden toolbar commands.
 - Rectangle area represents estimated disk usage. File tips can show both
   logical size and estimated usage. Hard links count once per directory
   entry. The scanner skips symbolic links, junctions and other name-surrogate
-  reparse points. For offline, unpinned and recall-marked files it queries
-  allocation metadata without reading file contents. A failed lookup counts
-  as zero bytes and may understate local usage.
+  reparse points. Files marked for recall on open count as zero bytes
+  without being opened by the scanner. For other offline, unpinned or
+  recall-on-data-access files, it queries allocation metadata without
+  reading contents. A failed lookup counts as zero bytes and may understate
+  local usage.
 - If the root cannot be read, the scan fails. If a subtree is inaccessible or
   exceeds the depth limit, the result is partial. Click the skipped-folder
   notice to inspect up to 4,096 recorded paths. On a partial whole-drive

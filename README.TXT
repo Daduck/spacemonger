@@ -64,10 +64,11 @@ are rounded to clusters when the cluster size is available. For sparse
 and compressed files SpaceMonger checks the allocated size. Hard links
 count once for each directory entry and can inflate the total.
 
-SpaceMonger skips symbolic links and junctions. For offline, unpinned
-or recall-marked files, it asks Windows for local allocation metadata
-without reading file contents. If that lookup fails, the map counts
-zero bytes and can understate local usage.
+SpaceMonger skips symbolic links and junctions. The scanner counts files
+marked for recall on open as zero bytes without opening them. For other
+offline, unpinned or recall-on-data-access files, it asks Windows for
+local allocation metadata without reading file contents. If that lookup
+fails, the map counts zero bytes and can understate local usage.
 
 During a rescan, both trees may occupy memory until the replacement is
 ready. If the root cannot be read, the scan fails. If a folder cannot
@@ -99,11 +100,13 @@ WHAT'S NEW
 Unreleased changes since 1.4.6
    * Move volume queries off the UI thread, improve scan cancellation and
      keep zoom and visible selection after a failed or canceled rescan.
-   * Count local allocation for cloud files when Windows reports it.
+   * Count local allocation for cloud files when available. Skip opening
+     virtual files that would start a download.
    * Keep toolbar commands accessible in narrow windows and refresh
      translated labels after a language change.
-   * Fix tooltip timing and icon cleanup, double-click targeting, invalid
-     settings, density choices, date handling and About link errors.
+   * Fix tooltip timing, positioning across monitors, icon cleanup and
+     double-click targeting. Handle invalid settings and dates, offer all
+     density choices and show the correct URL when an About link fails.
 
 Between 1.4.5 and 1.4.6 (Safer Deletion and More Reliable Scans)
    * Review the full path and estimated disk usage before deleting an item.

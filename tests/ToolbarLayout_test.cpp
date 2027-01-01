@@ -87,6 +87,22 @@ static int test_fit(const std::vector<ToolbarItemLayout>& full, int width, UINT 
 			}
 		}
 	}
+	// Resize through each breakpoint, including one pixel either side of
+	// the last full button. A release in the gap must never run a command.
+	for (int available = 1; available <= width + noticeWidth + 4; ++available) {
+		const RECT notice = FitToolbarLayout(full, dpi, available, noticeWidth, visible);
+		CHECK(!visible.empty());
+		const auto& last = visible.back();
+		CHECK(last.bounds.left >= 0 && last.bounds.right <= available);
+		CHECK(last.bounds.left < last.bounds.right);
+		CHECK(HitTestToolbarItem(visible, last.bounds.right - 1, last.bounds.top) == (int)visible.size() - 1);
+		CHECK(HitTestToolbarItem(visible, last.bounds.right, last.bounds.top) == -1);
+		CHECK(HitTestToolbarItem(visible, last.bounds.left, last.bounds.bottom) == -1);
+		if (!IsRectEmpty(&notice)) {
+			CHECK(last.bounds.right < notice.left);
+			CHECK(HitTestToolbarItem(visible, notice.left, notice.top) == -1);
+		}
+	}
 	FitToolbarLayout(full, dpi, 0, noticeWidth, visible);
 	CHECK(visible.empty());
 	return 1;

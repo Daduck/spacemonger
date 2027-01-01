@@ -13,6 +13,7 @@
 #include <mutex>
 #include <condition_variable>
 #include <atomic>
+#include <functional>
 #include <memory>
 #ifdef ASYNC_SCAN_BENCHMARK
 #include <array>
@@ -84,6 +85,7 @@ public:
 	// True once every worker thread has returned (they may not be joined yet).
 	bool IsFinished() const;
 	bool IsCancelled() const;
+	bool HasFailed() const { return m_fatalError.load() != ERROR_SUCCESS; }
 
 	CFolder* DetachResult(CStringArena& targetArena);
 
@@ -117,6 +119,8 @@ private:
 	void RecordScanError(unsigned long error, bool rootFailure, const std::wstring& path);
 
 	std::wstring m_rootPath;
+	// The root lookup can be replaced before startup to exercise blocking I/O.
+	std::function<HANDLE(LPCWSTR, WIN32_FIND_DATAW*)> m_rootLookup;
 	bool m_queryVolume = false;
 	ui64 m_clusterMask;
 	bool m_aligned;

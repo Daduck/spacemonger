@@ -155,12 +155,17 @@ void CSpaceMonger::ScanDrive(const CString& path)
 	CFolderTree *ft = (CFolderTree *)m_document;
 	auto view = static_cast<CFolderView*>(m_view);
 	const auto previous = view->CaptureViewState();
+	const HWND frameWindow = m_mainframe->GetSafeHwnd();
 	m_mainframe->EnableWindow(0);
 	m_view->SetDocument(NULL);
 	m_view->UpdateWindow();
 
 	// LoadTree preserves the previous model only on failure or cancellation.
-	if (ft->LoadTree(path, 1, m_mainframe))
+	const BOOL loaded = ft->LoadTree(path, 1, m_mainframe);
+	// The scan pumps messages. WM_CLOSE can destroy both windows and MFC
+	// can delete the frame before the scan returns to us.
+	if (!::IsWindow(frameWindow) || !::IsWindow(view->GetSafeHwnd())) return;
+	if (loaded)
 		view->SetDocument(ft);
 	else
 		view->RestoreViewState(ft, previous);

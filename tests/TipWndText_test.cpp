@@ -53,11 +53,30 @@ static int handles_long_show_delays_without_wrapping()
 	return 1;
 }
 
+static int keeps_tips_in_the_anchor_work_area()
+{
+	const RECT left{-1920, 340, 0, 1492};
+	const POINT edge = SM_TipOrigin({-12, 1470}, {360, 80}, left);
+	CHECK(edge.x == -360 && edge.y == 1412);
+	const POINT normal = SM_TipOrigin({-1300, 500}, {360, 80}, left);
+	CHECK(normal.x == -1300 && normal.y == 500);
+	const POINT oversized = SM_TipOrigin({-10, 1490}, {2100, 1400}, left);
+	CHECK(oversized.x == left.left && oversized.y == left.top);
+
+	const RECT above{120, -1080, 2040, -48};
+	const POINT bottom = SM_TipOrigin({1940, -51}, {300, 160}, above);
+	CHECK(bottom.x == 1740 && bottom.y == -208);
+	const POINT outside = SM_TipOrigin({100, -1090}, {360, 80}, above);
+	CHECK(outside.x == above.left && outside.y == above.top);
+	return 1;
+}
+
 int main()
 {
 	if (!copies_full_text_and_reports_length()) return 1;
 	if (!truncates_text_to_fit_and_reports_copied_length()) return 1;
 	if (!empty_and_zero_capacity_destinations_are_safe()) return 1;
 	if (!handles_long_show_delays_without_wrapping()) return 1;
+	if (!keeps_tips_in_the_anchor_work_area()) return 1;
 	return 0;
 }
