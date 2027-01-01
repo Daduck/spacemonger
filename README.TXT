@@ -1,8 +1,8 @@
 SpaceMonger user guide
 ----------------------
 
-The latest published release is 1.4.6. This guide describes the current
-source, including the unreleased changes listed under WHAT'S NEW.
+This guide covers SpaceMonger 1.4.7. See WHAT'S NEW for changes since
+the previous release.
 
 
 INTRODUCTION
@@ -97,7 +97,7 @@ users of the program to give away copies to their friends.
 WHAT'S NEW
 ----------
 
-Unreleased changes since 1.4.6
+Between 1.4.6 and 1.4.7 (Scan Cancellation and Cloud Storage)
    * Move volume queries off the UI thread, improve scan cancellation and
      keep zoom and visible selection after a failed or canceled rescan.
    * Count local allocation for cloud files when available. Skip opening

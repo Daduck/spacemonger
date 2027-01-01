@@ -4,12 +4,12 @@
 
 - [ ] Visually check the toolbar overflow menu and tooltip placement while
       dragging a window between monitors with different DPI settings.
-- [ ] Verify cancellation on a slow or disconnected drive and compare
-      cloud file estimates with locally cached data on a real provider.
+- [ ] Verify cancellation on a slow or disconnected drive and check
+      partially downloaded files with a live cloud provider.
 - [ ] Verify the default browser opens both About links, and
       run the native application on ARM64 hardware.
 
-## Unreleased
+## Version 1.4.7
 
 - [x] Release each replaced info-tip icon and the last icon on view destruction
       ([#9](https://github.com/Daduck/spacemonger/pull/9)). Initialize the
@@ -24,6 +24,9 @@
 - [x] Skip metadata opens for virtual files marked `RECALL_ON_OPEN`.
       Use reported allocation for other offline, unpinned and recall-on-data-access
       files. Count zero bytes when allocation metadata is unavailable.
+- [x] Compare online-only and locally cached OneDrive files with Windows
+      allocation metadata before and after scanning. Both passes matched
+      without changing availability. The sample contained no partial files.
 - [x] Retry cancellation if synchronous I/O starts during shutdown. Stop
       accessing the view and frame if the window closes during a scan.
 - [x] Position tips on the monitor containing the anchor, use the owner's DPI

@@ -8,9 +8,9 @@ Download the standalone executable from
 Choose the x86, x64 or ARM64 executable for your system. No installer or
 companion files are required.
 
-The latest published version is [v1.4.6](https://github.com/Daduck/spacemonger/releases/tag/v1.4.6).
-The instructions below describe the current source. See the
-[unreleased changes](BACKLOG.md#unreleased) for fixes since that release.
+[SpaceMonger 1.4.7](https://github.com/Daduck/spacemonger/releases/tag/v1.4.7)
+restores your zoom and visible selection after a cancelled rescan and improves
+cloud file accounting. See [changes in 1.4.7](BACKLOG.md#version-147) for details.
 
 - [Build and test instructions](BUILDING.md): Visual Studio 2022, CMake, and Win32/x64/ARM64 presets.
 - [User guide and change history](README.TXT): usage, disk accounting, and partial scan results.
