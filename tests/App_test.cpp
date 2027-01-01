@@ -5,6 +5,7 @@
 #include "SetupDlg.h"
 #include "DriveDialog.h"
 #include "AsyncScanEngine.h"
+#include "AboutDialog.h"
 
 #define EXPECT(x) do { if (!(x)) { fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #x); ++failures; } } while (0)
 static int failures;
@@ -48,6 +49,75 @@ class SettingsProbe : public CSettingsDialog {
 		return FALSE;
 	}
 };
+
+class MissingSelectionProbe : public CSettingsDialog {
+	BOOL OnInitDialog() override {
+		CSettingsDialog::OnInitDialog();
+		EXPECT(SendDlgItemMessage(IDC_DENSITY, CB_GETCOUNT) == 7);
+		EXPECT(SendDlgItemMessage(IDC_DENSITY, CB_GETCURSEL) == 6);
+		EXPECT(SendDlgItemMessage(IDC_FILE_COLOR, CB_GETCOUNT) == 12);
+		for (int id : { IDC_DENSITY, IDC_FILE_COLOR, IDC_FOLDER_COLOR, IDC_LANG })
+			SendDlgItemMessage(id, CB_SETCURSEL, (WPARAM)-1);
+		OnLang();
+		SetDlgItemInt(IDC_INFOTIP_DELAY, 40000);
+		OnOK();
+		return FALSE;
+	}
+};
+
+static void TestSettings()
+{
+	EXPECT(SettingsProbe().DoModal() == IDCANCEL);
+	EXPECT(CurLang == &LangUs && !theApp.m_settings.disable_delete);
+	auto& settings = theApp.m_settings;
+	settings.file_color = 12;
+	settings.folder_color = -1;
+	settings.density = 4;
+	settings.nametip_delay = -1;
+	settings.infotip_delay = 100000;
+	settings.NormalizeDisplayOptions();
+	EXPECT(settings.file_color == 0 && settings.folder_color == 0 && settings.density == 3);
+	EXPECT(settings.nametip_delay == 0 && settings.infotip_delay == 99999);
+	settings.lang[0] = (char)0xff;
+	settings.SelectLanguage();
+	EXPECT(CurLang == &LangUs && !strcmp(settings.lang, "us"));
+	settings.file_color = 11;
+	settings.folder_color = 2;
+	EXPECT(MissingSelectionProbe().DoModal() == IDOK);
+	EXPECT(settings.file_color == 11 && settings.folder_color == 2 && settings.density == 3);
+	EXPECT(settings.infotip_delay == 40000 && CurLang == &LangUs);
+}
+
+class AboutProbe : public CAboutDialog {
+	CString attempted, error;
+	BOOL LaunchBrowser(LPCWSTR url) override {
+		attempted = url;
+		return FALSE;
+	}
+	void ShowOpenError(const CString& message) override { error = message; }
+	void CheckError(LPCWSTR url) {
+		EXPECT(attempted == url);
+		EXPECT(error.Find(url) > 0);
+		CString expected;
+		expected.Format(CurLang->open_url_failed_format, url);
+		EXPECT(error == expected);
+	}
+public:
+	void CheckLinks() {
+		OnProjectWebsite();
+		CheckError(L"https://andedammen.dk/spacemonger");
+		OnReportBug();
+		CheckError(L"https://github.com/Daduck/spacemonger/issues");
+	}
+};
+
+static void TestAbout()
+{
+	for (auto lang = Langs; lang->name; ++lang) {
+		CurLang = lang->text;
+		AboutProbe().CheckLinks();
+	}
+}
 
 class Document : public CFolderTree {
 public:
@@ -255,6 +325,87 @@ static void CALLBACK CancelTimer(HWND, UINT, UINT_PTR id, DWORD)
 	EnumThreadWindows(GetCurrentThreadId(), CancelScan, 0);
 }
 
+class NavigationProbe : public CFolderView {
+public:
+	std::wstring opened;
+	void RunSelectedFile() override { if (selected) opened = BuildItemPathW(selected); }
+
+	void CheckTips() {
+		theApp.m_settings.infotip_delay = 40000;
+		theApp.m_settings.nametip_delay = 99999;
+		OnUpdate(GetDocument());
+		EXPECT(m_infotipwnd.GetShowDelay() == 40000 && m_nametipwnd.GetShowDelay() == 99999);
+		HICON icon = CopyIcon(LoadIcon(nullptr, IDI_APPLICATION));
+		SetInfoTipIcon(icon);
+		EXPECT(icon && m_infotipwnd.GetIcon(TRUE) == icon);
+		theApp.m_settings.infotip_flags = TIP_NAME;
+		OnUpdate(GetDocument());
+		EXPECT(!m_tipIcon && !m_infotipwnd.GetIcon(TRUE));
+		if (m_layoutNodes.empty()) { EXPECT(false); return; }
+		SetupInfoTip(&m_layoutNodes.front());
+		wchar_t name[32]{};
+		EXPECT(::TipWnd_GetText(m_infotipwnd.m_hWnd, name, _countof(name)) > 0);
+		EXPECT(!wcscmp(name, m_layoutNodes.front().name));
+		theApp.m_settings.show_info_tips = theApp.m_settings.show_name_tips = FALSE;
+		OnUpdate(GetDocument());
+		EXPECT(!m_infotipwnd.IsWindowEnabled() && !m_nametipwnd.IsWindowEnabled());
+	}
+
+	void ClickAdjacentFiles() {
+		if (m_layoutNodes.size() != 2) { EXPECT(false); return; }
+		auto& a = m_layoutNodes[0];
+		auto& b = m_layoutNodes[1];
+		OnLButtonDown(0, CPoint(a.x + a.w / 2, a.y + a.h / 2));
+		EXPECT(selected == &a);
+		OnLButtonDblClk(0, CPoint(b.x + b.w / 2, b.y + b.h / 2));
+		EXPECT(selected == &b && opened == BuildItemPathW(&b));
+	}
+};
+
+static void TestNavigation()
+{
+	InitTipWnd(AfxGetInstanceHandle());
+	auto frame = new CMainFrame;
+	Document doc;
+	auto root = doc.GetRoot();
+	root->DelFile(0);
+	auto child = new CFolder;
+	root->AddFolderWithArena(doc.nameArena, L"nested", 6, child, 0);
+	child->AddFileWithArena(doc.nameArena, L"left", 4, 400, 400, 0);
+	child->AddFileWithArena(doc.nameArena, L"right", 5, 400, 400, 0);
+	root->Finalize();
+	NavigationProbe view;
+	theApp.m_settings.animated_zoom = FALSE;
+	theApp.m_mainframe = frame;
+	theApp.m_document = &doc;
+	theApp.m_view = &view;
+	EXPECT(frame->CFrameWnd::Create(nullptr, L"Test", WS_OVERLAPPEDWINDOW, CRect(0,0,800,600)));
+	EXPECT(view.Create(frame, TRUE));
+	view.SetDocument(&doc);
+	frame->SetScanNotice(2, ERROR_ACCESS_DENIED, {});
+	CurLang = &LangFr;
+	frame->ReloadLanguage();
+	CString actual, expected;
+	expected.Format(CurLang->scan_partial_button_format, 2ULL);
+	frame->GetDlgItemText(IDC_SCAN_NOTICE, actual);
+	EXPECT(actual == expected);
+	frame->GetSystemMenu(FALSE)->GetMenuString(ID_APP_ABOUT, actual, MF_BYCOMMAND);
+	EXPECT(actual.Find(CurLang->about_spacemonger) >= 0);
+	frame->ClearScanNotice();
+	view.ZoomIn(view.GetDisplayFolderFromPoint(CPoint(1,1)));
+	EXPECT(view.zoomlevel == 1);
+	view.CheckTips();
+	view.ClickAdjacentFiles();
+	EXPECT(SetTimer(nullptr, 0, 10, CancelTimer));
+	Sleep(20);
+	theApp.ScanDrive(L".\\");
+	EXPECT(doc.GetRoot() == root && view.zoomlevel == 1);
+	EXPECT(view.selected && view.BuildItemPathW(view.selected) == view.opened);
+	view.SetDocument(nullptr);
+	view.DestroyWindow();
+	frame->DestroyWindow();
+}
+
 static void TestCommit()
 {
 	wchar_t temp[MAX_PATH]{}, unique[MAX_PATH]{};
@@ -296,10 +447,9 @@ int main(int argc, char** argv)
 	InitCommonControls();
 	theApp.m_settings.Reset();
 	if (!strcmp(argv[1], "deletion")) TestDeletion();
-	else if (!strcmp(argv[1], "settings")) {
-		EXPECT(SettingsProbe().DoModal() == IDCANCEL);
-		EXPECT(CurLang == &LangUs && !theApp.m_settings.disable_delete);
-	}
+	else if (!strcmp(argv[1], "settings")) TestSettings();
+	else if (!strcmp(argv[1], "about")) TestAbout();
+	else if (!strcmp(argv[1], "navigation")) TestNavigation();
 	else if (!strcmp(argv[1], "drives")) { DriveProbe dialog; auto result = dialog.DoModal(); EXPECT(result == dialog.expected); }
 	else if (!strcmp(argv[1], "resize")) TestResize();
 	else if (!strcmp(argv[1], "counters")) TestCounters();

@@ -32,6 +32,66 @@ static std::vector<SIZE> MeasureLabels(const wchar_t* const labels[10], UINT dpi
 	return sizes;
 }
 
+static int test_fit(const std::vector<ToolbarItemLayout>& full, int width, UINT dpi,
+	const wchar_t* const labels[10])
+{
+	std::vector<ToolbarItemLayout> visible;
+	const int noticeWidth = SM_ScaleForDpi(140, dpi);
+	for (int available : { width + noticeWidth + 32, width, width / 2, 200, 80 }) {
+		for (int requested : { 0, noticeWidth }) {
+			RECT notice = FitToolbarLayout(full, dpi, available, requested, visible);
+			CHECK(!visible.empty());
+			if (requested) {
+				CHECK(notice.left >= 0 && notice.right <= available && !IsRectEmpty(&notice));
+				CHECK(notice.left > visible.back().bounds.right);
+				CHECK(HitTestToolbarItem(visible, notice.left, notice.top) == -1);
+			} else CHECK(IsRectEmpty(&notice));
+			for (size_t i = 0; i < visible.size(); ++i) {
+				const auto& item = visible[i];
+				const RECT& r = item.bounds;
+				CHECK(r.left >= 0 && r.right <= available && r.left < r.right);
+				if (i) CHECK(visible[i - 1].bounds.right < r.left);
+				if (item.kind == ToolbarItemKind::Separator) continue;
+				CHECK(HitTestToolbarItem(visible, (r.left + r.right) / 2, (r.top + r.bottom) / 2) == (int)i);
+				if (item.kind == ToolbarItemKind::Overflow) {
+					CHECK(i == visible.size() - 1);
+					CHECK(!i || visible[i - 1].kind == ToolbarItemKind::Button);
+				} else CHECK(item.commandId == full[i].commandId);
+			}
+			if (available >= width + requested) {
+				CHECK(visible.size() == full.size());
+				CHECK(visible.back().commandId == ID_APP_ABOUT);
+			} else {
+				CHECK(visible.back().kind == ToolbarItemKind::Overflow);
+				// The popup starts at the index occupied by the overflow button.
+				size_t first = visible.size() - 1;
+				BOOL enabled[10], checked[10]{};
+				for (int i = 0; i < 10; ++i) enabled[i] = i != 7;
+				checked[5] = TRUE;
+				HMENU menu = CreatePopupMenu();
+				CHECK(menu);
+				FillToolbarOverflowMenu(menu, SM_GetDefaultToolbarSpecs(), first, labels, enabled, checked);
+				for (size_t i = 0; i < full.size(); ++i) {
+					const auto& item = full[i];
+					if (item.kind != ToolbarItemKind::Button) continue;
+					UINT state = GetMenuState(menu, item.commandId, MF_BYCOMMAND);
+					CHECK((state != (UINT)-1) == (i >= first));
+					if (i < first) continue;
+					CHECK(((state & MF_GRAYED) != 0) == (item.commandId == ID_FILE_DELETE));
+					CHECK(((state & MF_CHECKED) != 0) == (item.commandId == ID_VIEW_FREE));
+					wchar_t text[64]{};
+					CHECK(GetMenuStringW(menu, item.commandId, text, 64, MF_BYCOMMAND) > 0);
+					CHECK(!wcscmp(text, labels[item.iconIndex]));
+				}
+				DestroyMenu(menu);
+			}
+		}
+	}
+	FitToolbarLayout(full, dpi, 0, noticeWidth, visible);
+	CHECK(visible.empty());
+	return 1;
+}
+
 static int test_layout_at_dpi(UINT dpi, const wchar_t* const labels[10])
 {
 	auto specs = SM_GetDefaultToolbarSpecs();
@@ -77,6 +137,7 @@ static int test_layout_at_dpi(UINT dpi, const wchar_t* const labels[10])
 	CHECK(totalWidth > prevRight);
 	CHECK(HitTestToolbarItem(items, -10, -10) == -1);
 	CHECK(HitTestToolbarItem(items, totalWidth + 100, 5) == -1);
+	CHECK(test_fit(items, totalWidth, dpi, labels));
 	return 1;
 }
 
@@ -97,6 +158,7 @@ int main()
 	if (!test_layout_at_dpi(192, kEnLabels)) return 1;
 	if (!test_layout_at_dpi(240, kEnLabels)) return 1;
 	if (!test_layout_at_dpi(180, kFrLabels)) return 1;
+	if (!test_layout_at_dpi(384, kFrLabels)) return 1;
 
 	auto specs = SM_GetDefaultToolbarSpecs();
 	std::vector<ToolbarItemLayout> items96, items144, items192;

@@ -75,7 +75,7 @@ foreach(app IN ITEMS SpaceMonger App_test)
   )
 endforeach()
 
-foreach(scenario IN ITEMS deletion settings resize counters cancel commit drives)
+foreach(scenario IN ITEMS deletion settings resize counters cancel commit drives navigation about)
   add_test(NAME App_${scenario} COMMAND App_test ${scenario})
   set_tests_properties(App_${scenario} PROPERTIES TIMEOUT 20 LABELS integration RUN_SERIAL TRUE)
 endforeach()

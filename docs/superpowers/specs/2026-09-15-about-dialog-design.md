@@ -1,11 +1,15 @@
 # About dialog refresh
 
-> **Implementation status (2026-12-13)**
+> **Implementation status (2027-01-01)**
 >
 > The About dialog uses Unicode resources and English and French language
 > tables compiled with UTF-8. The nine tests and screenshots below describe
 > the September build. See [current validation coverage](../../../BUILDING.md#validation-coverage)
 > for the current suite. The revised French text still needs a visual check.
+> [OpenUrl](../../../AboutDialog.cpp) formats failures with the wide URL.
+> [App_about](../../../tests/App_test.cpp) simulates browser failure for
+> both buttons in all three language options and checks the resulting text.
+> Actual browser launches and message box rendering remain manual checks.
 > The original record follows for historical context.
 
 Approved on 2026-09-15 in response to feedback that this fork still sends bug

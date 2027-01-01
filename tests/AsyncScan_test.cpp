@@ -86,6 +86,78 @@ static void CreateDummyFile(const std::wstring& filePath, size_t sizeBytes)
 	}
 }
 
+// Exercise timing-sensitive boundaries without relying on I/O latency or the
+// scheduler. These engines are idle and owned only by the calling test thread.
+struct AsyncScanTestAccess {
+	static int test_pending_root_at_stop()
+	{
+		AsyncScanEngine engine;
+		engine.m_taskQueue.emplace(nullptr, L"", 0);
+		engine.m_pendingTasks.store(1);
+		engine.m_activeWorkers.store(1);
+		engine.RequestStop();
+		engine.WorkerThread(0);
+		CHECK(engine.m_pendingTasks.load() == 0 && engine.m_taskQueue.empty());
+		CHECK(engine.IsFinished() && !engine.IsCancelled());
+		return 1;
+	}
+
+	static int test_error_precedence()
+	{
+		AsyncScanEngine cancelled;
+		cancelled.Cancel();
+		cancelled.RecordScanError(ERROR_OPERATION_ABORTED, true, L"root");
+		auto progress = cancelled.GetProgress();
+		CHECK(progress.isCancelled && !progress.isFailed);
+		CHECK(!progress.skippedDirectories && progress.firstError == ERROR_SUCCESS);
+
+		AsyncScanEngine failed;
+		failed.RecordScanError(ERROR_ACCESS_DENIED, false, L"child");
+		CHECK(failed.GetProgress().firstError == ERROR_ACCESS_DENIED);
+		failed.Abort(ERROR_NOT_ENOUGH_MEMORY);
+		progress = failed.GetProgress();
+		CHECK(progress.isFailed && !progress.isCancelled);
+		CHECK(progress.firstError == ERROR_NOT_ENOUGH_MEMORY);
+		return 1;
+	}
+};
+
+static int test_volume_scan_and_early_stop()
+{
+	const auto dir = CreateTempTestDirectory();
+	const auto child = dir + L"\\child";
+	const auto file = child + L"\\data";
+	CHECK(CreateDirectoryW(child.c_str(), nullptr));
+	CreateDummyFile(file, 100);
+	WIN32_FILE_ATTRIBUTE_DATA fileInfo{}, childInfo{};
+	CHECK(GetFileAttributesExW(file.c_str(), GetFileExInfoStandard, &fileInfo));
+	CHECK(GetFileAttributesExW(child.c_str(), GetFileExInfoStandard, &childInfo));
+	const auto path = PathUtil::EnsureTrailingBackslash(PathUtil::PrepareLongPath(dir));
+	AsyncScanEngine engine;
+	CHECK(engine.StartVolumeScan(path, 2));
+	engine.RequestStop();
+	engine.WaitForCompletion();
+	const auto p = engine.GetProgress();
+	CHECK(p.isComplete && p.numFiles == 1 && p.numFolders == 1);
+	CHECK(p.volume.clusterSize > 0 && p.volume.totalSpace > 0);
+	CHECK(p.volume.usedSpace + p.volume.freeSpace == p.volume.totalSpace);
+	CHECK(!p.volume.isVolumeRoot);
+	CStringArena arena;
+	std::unique_ptr<CFolder> root(engine.DetachResult(arena));
+	CHECK(root && root->cur == 1 && root->children[0] && root->children[0]->cur == 1);
+	const auto matchesTime = [](ui64 value, const FILETIME& time) {
+		return (DWORD)value == time.dwLowDateTime && (DWORD)(value >> 32) == time.dwHighDateTime;
+	};
+	CHECK(matchesTime(root->times[0], childInfo.ftLastWriteTime));
+	CHECK(matchesTime(root->children[0]->times[0], fileInfo.ftLastWriteTime));
+
+	CHECK(engine.StartScan(path, 0, false, 1));
+	engine.WaitForCompletion();
+	CHECK(engine.GetProgress().isComplete && !engine.GetProgress().volume.totalSpace);
+	DeleteTestDirectory(dir);
+	return 1;
+}
+
 static int test_async_scan_directory_tree()
 {
 	std::wstring tempDir = CreateTempTestDirectory();
@@ -849,6 +921,9 @@ static int test_scan_allocation_errors(const char* stage)
 int main(int argc, char** argv)
 {
 	if (argc == 2) return test_scan_allocation_errors(argv[1]) ? 0 : 1;
+	if (!AsyncScanTestAccess::test_pending_root_at_stop()) return 1;
+	if (!AsyncScanTestAccess::test_error_precedence()) return 1;
+	if (!test_volume_scan_and_early_stop()) return 1;
 	if (!test_missing_scan_root_is_not_success()) return 1;
 	if (!test_empty_scan_root_is_success()) return 1;
 	if (!test_live_layout_allocation_failures()) return 1;

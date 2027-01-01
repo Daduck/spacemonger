@@ -234,18 +234,20 @@ int CFolderView::OnCreate(LPCREATESTRUCT lpCreateStruct)
 	if (!m_infotipwnd.CreateEz(this, 64, 64)) return -1;
 	if (!m_nametipwnd.CreateEz(this, 64, 64)) return -1;
 	
-	int i;
-	LOGPALETTE *logpalette = (LOGPALETTE *)malloc(sizeof(LOGPALETTE) + 26 * sizeof(PALETTEENTRY));
+	constexpr int colorCount = _countof(BoxColors);
+	LOGPALETTE *logpalette = (LOGPALETTE *)malloc(sizeof(LOGPALETTE) + (colorCount - 1) * sizeof(PALETTEENTRY));
+	if (logpalette == nullptr) return -1;
 	logpalette->palVersion = 0x300;
-	logpalette->palNumEntries = 26;
-	for (i = 0; i < 26; i++) {
+	logpalette->palNumEntries = colorCount;
+	for (int i = 0; i < colorCount; i++) {
 		logpalette->palPalEntry[i].peFlags = 0;
 		logpalette->palPalEntry[i].peRed = GetRValue(BoxColors[i]);
 		logpalette->palPalEntry[i].peGreen = GetGValue(BoxColors[i]);
 		logpalette->palPalEntry[i].peBlue = GetBValue(BoxColors[i]);
 	}
-	m_palette.CreatePalette(logpalette);
+	BOOL created = m_palette.CreatePalette(logpalette);
 	free(logpalette);
+	if (!created) return -1;
 
 	black.CreateSolidBrush(RGB(0x00, 0x00, 0x00));
 	white.CreateSolidBrush(RGB(0xFF, 0xFF, 0xFF));
@@ -329,14 +331,19 @@ void CFolderView::OnLButtonDown(UINT flags, CPoint point)
 void CFolderView::OnLButtonDblClk(UINT flags, CPoint point)
 {
 	const TreemapNode *cur = GetDisplayFolderFromPoint(point);
-	if (cur != NULL) {
-		if (cur->flags & TREEMAP_FLAG_FOLDER)
-			ZoomIn(cur);
-		else {
-			CSpaceMonger *app = (CSpaceMonger *)AfxGetApp();
-			app->OnFileRun();
-		}
+	if (!cur || !cur->source || cur->IsSpecial()) return;
+	if (cur->IsFolder()) {
+		ZoomIn(cur);
+	} else {
+		// The second click can land on a different file than the first.
+		SelectFolder(cur);
+		RunSelectedFile();
 	}
+}
+
+void CFolderView::RunSelectedFile()
+{
+	theApp.OnFileRun();
 }
 
 void CFolderView::OnMouseMove(UINT nFlags, CPoint point)
@@ -380,34 +387,48 @@ static void PrintDate(CString &string, ui64 time)
 	ft.dwHighDateTime = (DWORD)(time >> 32);
 
 	FILETIME lft;
-	FileTimeToLocalFileTime(&ft, &lft);
-
 	SYSTEMTIME st;
-	FileTimeToSystemTime(&lft, &st);
+	if (!FileTimeToLocalFileTime(&ft, &lft) || !FileTimeToSystemTime(&lft, &st)) return;
 
 	wchar_t date[64], timebuf[64];
-	GetDateFormatW(LOCALE_USER_DEFAULT, DATE_SHORTDATE, &st, NULL, date, _countof(date));
-	GetTimeFormatW(LOCALE_USER_DEFAULT, TIME_NOSECONDS, &st, NULL, timebuf, _countof(timebuf));
+	if (!GetDateFormatW(LOCALE_USER_DEFAULT, DATE_SHORTDATE, &st, NULL, date, _countof(date))
+		|| !GetTimeFormatW(LOCALE_USER_DEFAULT, TIME_NOSECONDS, &st, NULL, timebuf, _countof(timebuf))) return;
 
 	string += date;
 	string += L" ";
 	string += timebuf;
 }
 
+void CFolderView::SetInfoTipIcon(HICON icon)
+{
+	if (icon == m_tipIcon) return;
+	m_infotipwnd.SetIcon(icon, 1);
+	if (m_tipIcon) ::DestroyIcon(m_tipIcon);
+	m_tipIcon = icon;
+}
+
+void CFolderView::ResetTips()
+{
+	lastcur = nullptr;
+	if (::IsWindow(m_infotipwnd.m_hWnd)) {
+		m_infotipwnd.EnableWindow(FALSE);
+		SetInfoTipIcon(nullptr);
+	}
+	if (::IsWindow(m_nametipwnd.m_hWnd)) m_nametipwnd.EnableWindow(FALSE);
+}
+
 void CFolderView::SetupInfoTip(const TreemapNode *cur)
 {
 	m_infotipwnd.EnableWindow(0);
 
-	if (cur == NULL || cur->name == NULL || cur->IsSpecial())
+	if (cur == NULL || cur->source == NULL || cur->name == NULL || cur->IsSpecial()) {
+		SetInfoTipIcon(nullptr);
 		return;
+	}
 
 	std::wstring widePath = BuildItemPathW(cur);
 	std::wstring path = BuildContainerPathW(cur);
 	CString string;
-
-	WIN32_FILE_ATTRIBUTE_DATA info;
-	memset(&info, 0, sizeof(info));
-	GetFileAttributesExW(widePath.c_str(), GetFileExInfoStandard, &info);
 
 	if (theApp.m_settings.infotip_flags & TIP_PATH)
 		string += path.c_str();
@@ -424,7 +445,9 @@ void CFolderView::SetupInfoTip(const TreemapNode *cur)
 		string += CurLang->disk_size;
 		string += FormatDiskSize(cur->source->sizes[cur->index]);
 	}
-	if (theApp.m_settings.infotip_flags & TIP_ATTRIB) {
+	WIN32_FILE_ATTRIBUTE_DATA info{};
+	if ((theApp.m_settings.infotip_flags & TIP_ATTRIB)
+		&& GetFileAttributesExW(widePath.c_str(), GetFileExInfoStandard, &info)) {
 		if ((theApp.m_settings.infotip_flags & TIP_SIZE)
 			&& info.dwFileAttributes != 0) string += L"  /  ";
 		if (info.dwFileAttributes & FILE_ATTRIBUTE_ARCHIVE)			string += L" ", string += CurLang->attribnames[0];
@@ -443,19 +466,18 @@ void CFolderView::SetupInfoTip(const TreemapNode *cur)
 		string += '\n';
 	if (theApp.m_settings.infotip_flags & TIP_DATE) {
 		PrintDate(string, cur->source->times[cur->index]);
-		string += '\n';
 	}
 	if (theApp.m_settings.infotip_flags & TIP_ICON) {
-		SHFILEINFOW fileinfo;
-		memset(&fileinfo, 0, sizeof(SHFILEINFOW));
-		SHGetFileInfoW(widePath.c_str(), 0,
-			&fileinfo, sizeof(SHFILEINFOW), SHGFI_DISPLAYNAME|SHGFI_ICON);
-		m_infotipwnd.SetIcon(fileinfo.hIcon, 1);
-		if (m_tipIcon != NULL) ::DestroyIcon(m_tipIcon);
-		m_tipIcon = fileinfo.hIcon;
+		SHFILEINFOW fileinfo{};
+		SHGetFileInfoW(widePath.c_str(), 0, &fileinfo, sizeof(fileinfo), SHGFI_ICON);
+		SetInfoTipIcon(fileinfo.hIcon);
 		m_infotipwnd.SetIconPos(TW_LEFT);
+	} else {
+		SetInfoTipIcon(nullptr);
 	}
 
+	string.TrimRight(L"\n");
+	if (string.IsEmpty() && !m_tipIcon) return;
 	m_infotipwnd.SetWindowText(string);
 	m_infotipwnd.AutoSize();
 	m_infotipwnd.EnableWindow(1);
@@ -775,8 +797,9 @@ void CFolderView::MinimalDrawDisplayFolder(CDC *pDC, const TreemapNode *cur, BOO
 
 	if (w > 2 * t && h > 2 * t) {
 		COLORREF color, bright, dark;
-		int colortype = (cur->flags & 1) ? theApp.m_settings.folder_color
-			: theApp.m_settings.file_color;
+		static_assert(_countof(FixedColors) == (CCurrentSettings::ColorCount - 2) * 3);
+		int colortype = CCurrentSettings::ValidColor(cur->IsFolder()
+			? theApp.m_settings.folder_color : theApp.m_settings.file_color);
 
 		if (sel && !(cur->flags & 2))
 			color = bright = dark = RGB(0, 0, 0);
@@ -868,7 +891,7 @@ void CFolderView::MinimalDrawDisplayFolder(CDC *pDC, const TreemapNode *cur, BOO
 			if (cur->flags & TREEMAP_FLAG_UNAVAILABLE) {
 				// The block is an estimate, so show its label and size without
 				// treating it as a real file path.
-				const wchar_t *label = cur->name + 1;
+				const wchar_t *label = CurLang->scan_unavailable;
 				int labelLen = (int)wcslen(label);
 				CSize labelSize;
 				HFONT labelFont = SM_SelectFontForText(hdc,
@@ -989,14 +1012,36 @@ void CFolderView::ClearLiveScanLayout(void)
 
 void CFolderView::SetDocument(CFreeDoc *doc)
 {
-	CFreeView::SetDocument(doc);
+	RestoreViewState(doc, {});
+}
 
-	if (doc != NULL)
-		rootfolder = ((CFolderTree *)doc)->GetRoot();
-	else rootfolder = NULL;
+CFolderView::ViewState CFolderView::CaptureViewState() const
+{
+	return { rootfolder, zoomlevel, selected ? selected->source : nullptr,
+		selected ? selected->index : 0 };
+}
+
+void CFolderView::RestoreViewState(CFreeDoc* doc, const ViewState& state)
+{
+	CFreeView::SetDocument(doc);
+	rootfolder = doc ? static_cast<CFolderTree*>(doc)->GetRoot() : nullptr;
 	zoomlevel = 0;
+	if (rootfolder && state.root) {
+		rootfolder = state.root;
+		zoomlevel = state.zoom;
+	}
 
 	OnSize(0, m_width, m_height);
+	// A resize during the scan can change the layout or hide the old selection.
+	if (state.source) {
+		for (const auto& node : m_layoutNodes) {
+			if (node.source == state.source && node.index == state.index && node.name && !node.IsSpecial()) {
+				selected = &node;
+				UpdateTitleBar();
+				break;
+			}
+		}
+	}
 	if (::IsWindow(m_hWnd)) {
 		InvalidateRect(NULL, FALSE);
 		UpdateWindow();
@@ -1037,10 +1082,10 @@ void CFolderView::OnSize(UINT nType, int cx, int cy)
 	m_width = cx = rect.right - rect.left;
 	m_height = cy = rect.bottom - rect.top;
 
+	ResetTips();
 	m_layoutNodes.clear();
 	m_liveNameStorage.clear();
 	selected = NULL;
-	lastcur = NULL;
 	UpdateTitleBar();
 
 	if (rootfolder == NULL) {

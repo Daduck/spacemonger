@@ -1,114 +1,86 @@
+SpaceMonger user guide
+----------------------
 
-SpaceMonger Version 1.4.6
--------------------------
+The latest published release is 1.4.6. This guide describes the current
+source, including the unreleased changes listed under WHAT'S NEW.
 
 
 INTRODUCTION
 ------------
 
-SpaceMonger is a free tool for keeping track of the disk space on your
-computer.  Instead of viewing your disk as unhelpful little icons or
-pie charts, you see a single picture that shows you at a glance how
-much space every file and folder are using.
+SpaceMonger shows how files and folders use disk space. Larger rectangles
+represent more space. A folder contains the rectangles for its contents.
 
-The latest version of SpaceMonger is always available at its web page:
+
+SYSTEM REQUIREMENTS AND INSTALLATION
+------------------------------------
+
+Choose the standalone SpaceMonger.exe for your Windows architecture
+(x86, x64 or ARM64). Save it in a folder of your choice and double-click
+it to run. No installer or companion files are required.
+
+Downloads and release notes are available at
 
     https://andedammen.dk/spacemonger
-
-
-SYSTEM REQUIREMENTS
--------------------
-
-SpaceMonger 1.4.6 is optimized for modern Windows environments. It is intended
-to run on Windows 10, Windows 11, and modern Windows Server editions.
-Because it is a native C++ MFC application, it has virtually zero dependencies
-and remains incredibly lightweight. Any PC capable of running Windows today
-has more than enough memory and CPU power to run SpaceMonger efficiently.
-
-
-INSTALLATION
-------------
-
-Download the standalone SpaceMonger.exe for your Windows architecture.
-No installer, archive, or accompanying files are required. Save the executable
-in a folder of your choice. Release notes are available on the website.
-
-Double-click on it to run it.
-
-
-KNOWN LIMITATIONS
------------------
-
-SpaceMonger is designed for extreme scanning speed. Because of this, it relies on fast directory-index queries rather than opening individual files.
-
-As a trade-off, SpaceMonger does not track Windows Hard Links. If a file is hard-linked in multiple directories, it will appear as a full copy in each location, and its disk space will be over-counted. Directory Junctions, Symlinks, Sparse Files, and Cloud Placeholders have dedicated handling to avoid known modern Windows scan and size-accounting problems.
-
-Canceling a scan keeps the previous map. During a rescan, both trees may
-occupy memory until the replacement is ready. A failed root scan is reported
-as an error. If some directories cannot be
-fully enumerated (for example, access is denied or nesting exceeds the
-scanner's 128-level limit), the result is marked incomplete and its totals
-may be understated. Skipped-directory counts describe directly skipped or
-interrupted directories, not every descendant they may contain. For a partial
-scan of an entire drive, the treemap also includes an "Unavailable (estimate)"
-block for the positive difference between volume-used space and scanned file
-space. This is an accounting estimate: it can include inaccessible content,
-filesystem metadata, and changes made while the scan was running.
-When Windows reports different free space for the user and the volume,
-SpaceMonger uses the caller's available space and omits this estimate.
-File tooltips distinguish logical size from estimated disk usage. The map
-uses disk usage. Units from KB to PB use powers of 1024.
 
 
 FIRST-TIME INSTRUCTIONS
 -----------------------
 
-SpaceMonger is not a hard program to use.  In fact, you probably won't
-need any instructions.  But for those of you who like to read, here are
-some first-time instructions:
+Click "Open", choose a drive and click "OK". The map fills in as the
+scan progresses. Use "Free Space" to show or hide unused space.
 
-When you first open SpaceMonger, you will initially be presented with a
-blank window.  Click "Open".  Click on a drive, like drive "C", and hit
-"OK".  Wait patiently while the program collects statistics on your
-drive.  My, don't you have a lot of files!
+Double-click a folder heading to zoom in, or select it and click
+"Zoom In". "Zoom Out" goes up one level. "Zoom Full" shows the whole
+drive. Double-clicking a file asks Windows to open or run it. Only
+open files you trust.
 
-SpaceMonger will show you the contents of your drive as little
-rectangles.  The larger the rectangle, the more space something is taking
-up.  Rectangles that have other rectangles in them are folders.
-Rectangles with no other rectangles in them are files. Colors are used
-to show how deeply the files and folders are nested.
+Right-click an item for actions such as Properties. Use "Setup" on the
+toolbar to change colors, density, language and tooltip delays. When
+the window is narrow, the double-chevron button opens a menu with the
+remaining toolbar commands, including Setup and About when hidden.
 
-You can get more information on a given folder by clicking on its title
-and then clicking "Zoom In" (or by double-clicking on its title).  The
-window will change to show a larger, more detailed view of the folder
-and its files.  You can zoom in as many times as you want. "Zoom Out"
-will take you back out (up) by one folder.  "Zoom Full" will take you
-all the way back to show the whole drive.
+Use "Reload" to scan again. If you cancel or the scan fails, the previous
+map and zoom level return. The selection returns if the item is still
+visible. Windows may take time to finish a pending drive or network
+request even after you click Cancel.
 
-If you see a file or folder you want to delete, click it to select it
-and hit "Delete". Check the full path and estimated disk usage before
-confirming. SpaceMonger asks Windows to use the Recycle Bin and to warn
-before permanent deletion. Cancel if you are unsure. After a successful
-deletion the map and counts update immediately. Recycling may leave free
-space unchanged. Use Reload to measure the drive again, or enable automatic
-rescanning after deletion in Setup.
+To delete an item, select it and click "Delete". Check the full path and
+estimated disk usage before confirming. SpaceMonger asks Windows to use
+the Recycle Bin and to warn before permanent deletion. Some drives do
+not support recycling. Cancel if you are unsure.
 
-DISCLAIMER: If you don't know what something is, DON'T DELETE IT.
-   Deleting things at random is a good way to break your programs or
-   Windows itself or worse.  'Nuff said.
+After a successful deletion the map and counts update immediately.
+Recycling may leave free space unchanged. Use Reload to measure it again
+or enable automatic rescanning after deletion in Setup.
 
-If you click the "Setup" button, you can change some aesthetic things
-about the program.  You can't damage anything with the Setup dialog box,
-so feel free to try various options until you like how SpaceMonger looks
-and feels.
 
-In addition, you can right-click on a folder or a file to bring up a
-context-sensitive menu of options that are identical to those on the
-toolbar.  This may be more efficient for some users.
+KNOWN LIMITATIONS
+-----------------
 
-If you double-click on a folder, SpaceMonger will zoom in on it.  If you
-double-click on a file (either a program or a document), SpaceMonger
-will attempt to run it or open it, whichever is suitable.
+The map shows estimated disk usage. File tips can show both logical size
+and disk usage. Units from KB to PB use powers of 1024. Ordinary files
+are rounded to clusters when the cluster size is available. For sparse
+and compressed files SpaceMonger checks the allocated size. Hard links
+count once for each directory entry and can inflate the total.
+
+SpaceMonger skips symbolic links and junctions. For offline, unpinned
+or recall-marked files, it asks Windows for local allocation metadata
+without reading file contents. If that lookup fails, the map counts
+zero bytes and can understate local usage.
+
+During a rescan, both trees may occupy memory until the replacement is
+ready. If the root cannot be read, the scan fails. If a folder cannot
+be fully read or lies more than 128 levels below the root, the result
+is incomplete. Click "Skipped" to see up to 4,096 recorded paths. The
+count covers directly skipped or interrupted folders. Their descendants
+may also be missing.
+
+On a partial whole-drive scan, "Unavailable (estimate)" shows any excess
+of used volume space over scanned usage. This can include inaccessible
+files, filesystem metadata and changes during the scan. If Windows reports
+different free space for the user and the volume, SpaceMonger uses the
+user's available space and omits the estimate.
 
 
 DISTRIBUTION
@@ -123,6 +95,15 @@ users of the program to give away copies to their friends.
 
 WHAT'S NEW
 ----------
+
+Unreleased changes since 1.4.6
+   * Move volume queries off the UI thread, improve scan cancellation and
+     keep zoom and visible selection after a failed or canceled rescan.
+   * Count local allocation for cloud files when Windows reports it.
+   * Keep toolbar commands accessible in narrow windows and refresh
+     translated labels after a language change.
+   * Fix tooltip timing and icon cleanup, double-click targeting, invalid
+     settings, density choices, date handling and About link errors.
 
 Between 1.4.5 and 1.4.6 (Safer Deletion and More Reliable Scans)
    * Review the full path and estimated disk usage before deleting an item.
@@ -179,8 +160,8 @@ Between 1.4.2 and 1.4.3 (Multithreaded Scanner & Live Treemap)
      junctions are still correctly excluded.
    * Fixed a memory bug that could corrupt a file or folder name shown
      in the treemap after a completed scan.
-   * Cancelling a scan is now immediate, even on unresponsive network
-     drives, and the window stays responsive while the scan shuts down.
+   * Keep the window responsive during scan shutdown. Pending filesystem
+     calls can delay completion on unresponsive network drives.
    * Scans now abort cleanly when the system runs out of memory instead
      of silently dropping folders from the results.
    * Reduced scanner memory overhead on drives with many small folders.
@@ -272,4 +253,3 @@ releases are welcome at:
 
     https://andedammen.dk/spacemonger
     https://github.com/Daduck/spacemonger
-

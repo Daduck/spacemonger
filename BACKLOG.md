@@ -1,45 +1,49 @@
 # Modernization Backlog
 
-SpaceMonger is now buildable with VS2022/CMake, so the useful work is
-incremental modernization rather than a full rewrite.
-
 ## Next
 
-- [x] Benchmark live-layout mutex hold time and scan throughput before implementing incremental size propagation.
-      The opt-in benchmark and run instructions are in
-      `docs/LIVE_SCAN_BENCHMARK.md`. On 2026-10-16, a Release x64 run on Windows
-      10.0 build 26300 (AMD64 Family 26 Model 68 Stepping 0, AuthenticAMD;
-      16 logical processors and 16 default scan workers) used 2,000 directories
-      × 1,000 files and three alternating scan-only/live-layout pairs. All six
-      samples matched the independent manifest: 2,000,000 files, 2,000 folders,
-      and 4,098,266,080 selected logical bytes. Each live sample made two
-      cadence-triggered layouts: an empty startup snapshot and one populated
-      snapshot (1,339–1,776 treemap nodes), for six calls total and three
-      populated calls. Median scan-only throughput was 4,698,800 files/s and
-      9,628,466,081 bytes/s (0.426 s); live layout was 4,559,505 files/s and
-      9,343,032,495 bytes/s (0.439 s), a −2.96% change and 13 ms longer median
-      wall time. Layout held the tree mutex for 12.778 ms total over six calls
-      (2.130 ms mean, 6.276 ms max; p95 bucket upper bound 4.194 ms) and waited
-      0.019 ms total (0.016 ms max; p95 upper bound 0.004096 ms). Empty startup
-      calls rounded to 0.000 ms hold; populated calls averaged about 4.26 ms.
-      Worker mutation totals were derived from the verified file+folder count:
-      6,006,000 acquisitions per mode across three runs. Instrumentation timed
-      one deterministic mutation in 256 per worker. Scan-only sampled 23,489
-      locks (71.703 ms wait, 3.053 µs mean, 0.500 ms max, p95 ≤16.384 µs; hold
-      4.555 ms total, 0.194 µs mean, 0.078 ms max, p95 ≤0.512 µs). Live sampled
-      23,488 locks (78.088 ms wait, 3.325 µs mean, 0.452 ms max, p95 ≤16.384 µs;
-      hold 4.888 ms total, 0.208 µs mean, 0.085 ms max, p95 ≤0.512 µs).
-      Fixture creation took 162.884 s, cleanup 67.131 s, and approximate
-      temp-volume free-space change was 7.303 GB. Defer incremental propagation:
-      the measured live-layout difference was 13 ms per scan on this host, while
-      populated layout lock hold averaged 4.26 ms per call. This result
-      is limited to this machine and deterministic fixture. Alternating order
-      reduces but does not remove cache/order effects; larger-than-2M and
-      real-drive workloads remain unverified.
-- [ ] Verify failed/partial-scan dialogs, cancellation, and mixed-DPI behavior interactively.
+- [ ] Check the toolbar overflow menu, skipped-folder notice and tooltip
+      placement while moving between monitors with different DPI settings.
+- [ ] Verify cancellation on a slow or disconnected drive and compare
+      cloud file estimates with locally cached data on a real provider.
+- [ ] Verify browser launches and shell actions on disposable data, and
+      run the native application on ARM64 hardware.
+
+## Unreleased
+
+- [x] Release each replaced info-tip icon and the last icon on view destruction
+      ([#9](https://github.com/Daduck/spacemonger/pull/9)). Initialize the
+      window class buffer before tooltip comparisons
+      ([#8](https://github.com/Daduck/spacemonger/pull/8)). Both landed after
+      [v1.4.6](https://github.com/Daduck/spacemonger/releases/tag/v1.4.6).
+- [x] Run volume queries on the root worker. Distinguish cancellation from
+      an unreadable root, report fatal failures ahead of partial results,
+      and let `RequestStop()` drain pending work.
+- [x] Restore zoom and visible selection after a failed or cancelled rescan.
+      Run or open the file under the double-click.
+- [x] Use reported local allocation for offline, unpinned and recall-marked
+      files. Count zero bytes when allocation metadata is unavailable.
+- [x] Validate colors, retain valid settings when a combo box has no
+      selection and offer all seven density levels. Check frame, view and
+      palette creation before use.
+- [x] Initialize tooltip timers, handle failed cursor lookups and preserve
+      five-digit delays. Discard stale text and icons when tips are disabled.
+- [x] Provide a toolbar overflow menu. Refresh the skipped-folder notice,
+      system menu and unavailable-space label when changing languages.
+- [x] Combine timestamp fields explicitly, check date conversions and
+      format About link errors with the full Unicode URL.
+
+The fixes for root cancellation, tooltip initialization, missing density
+selection and safe `tolower` input overlap with
+[PR #10](https://github.com/Daduck/spacemonger/pull/10).
+They are integrated here independently. Monitor work-area handling and
+the missing language selection guard were already present.
 
 ## Recently Completed
 
+- [x] Show a fallback drive icon while shell lookups run. `App_drives`
+      checks actual list rendering before and after the system drive
+      lookup. The fallback can remain visible if the shell returns no icon.
 - [x] Add MFC integration cases and allocation-failure coverage for scan startup,
       worker execution, finalization and engine reuse.
 - [x] Confirm deletion, request a permanent-delete warning from Windows, preserve
@@ -51,7 +55,6 @@ incremental modernization rather than a full rewrite.
       language changes, refresh French labels and synchronize selection commands.
 - [x] Recheck x64 conversion warnings in DriveDialog.cpp and Freedoc.cpp.
       Neither warning reproduced in the local VS2022 Debug or Release builds.
-
 - [x] Fix live snapshot ownership on allocation failure and exception paths; add allocation-failure regression coverage.
 - [x] Make allocated-size API initialization safe for concurrent scan workers.
 - [x] Report failed roots and partial scans, including access-denied directories and depth-limit truncation.
@@ -78,10 +81,13 @@ incremental modernization rather than a full rewrite.
 
 - [x] **Extract Treemap Layout Engine into a Pure Module**
       Implemented in TreemapLayout.cpp with headless layout and hit-testing regression coverage.
-- [x] Replace fixed-size buffers and unsafe formatting calls in narrow passes.
+- [ ] Review remaining fixed-size buffers and format arguments outside the date and About paths.
 - [ ] Decide whether remaining `CFolder` stubs (`RenameFile`, `FindFile`) should be implemented or removed.
-- [x] **Full Unicode Migration (`_UNICODE` / `UNICODE`)**
-      The app and test targets now build with `UNICODE` / `_UNICODE`; paths, scan progress/details, treemap titles and tooltips, drive labels, dialogs, and shell operations use wide strings and APIs. Added a filesystem-backed scanner regression using CJK, Greek, and Cyrillic names. Registry value names remain compatible, and the existing two-letter language preference stays an ANSI value to preserve its stored format.
+- [x] **Unicode builds and filesystem paths (`_UNICODE` / `UNICODE`)**
+      The app and test targets define both macros. File paths use wide strings
+      from enumeration through display and shell operations. A scanner test
+      checks CJK, Greek and Cyrillic names on disk. The two-letter language
+      preference retains its ANSI registry format for compatibility.
 - [x] Investigate C++ exceptions occasionally thrown in `FolderView` layout calculation for degenerate aspect ratios.
 
 ## Performance Optimizations
@@ -94,17 +100,21 @@ incremental modernization rather than a full rewrite.
       Workers propagate file-size deltas up the parent chain as batches arrive.
       This replaced the recursive `ComputeLiveSizes` pass on every render tick.
       The layout itself still holds the tree mutex.
-      *Implemented (2026-12-06):* Combined with per-directory/256-file batched `m_treeMutex` commits, lock-free arena string allocation, `FindFirstFileExW(..., FindExInfoBasic, ..., FIND_FIRST_EX_LARGE_FETCH)`, and zero-copy normal-file size reads. On the 2,000,000-file benchmark fixture (`2000 × 1000`), scan-only wall time improved from `0.426 s` (`4,698,800` files/s) to `0.113 s` (`17,637,073` files/s), cutting worker mutation lock acquisitions from `2,002,000` to `8,001`.
+      *Implemented (2026-12-06):* Combined with per-directory/256-file batched `m_treeMutex` commits, per-worker arenas for filename allocation, `FindFirstFileExW(..., FindExInfoBasic, ..., FIND_FIRST_EX_LARGE_FETCH)`, and ordinary file sizes read from enumeration data. On the 2,000,000-file benchmark fixture (`2000 × 1000`), scan-only wall time improved from `0.426 s` (`4,698,800` files/s) to `0.113 s` (`17,637,073` files/s), cutting worker mutation lock acquisitions from `2,002,000` to `8,001`.
 - [ ] **Modernize `CFolder` Data Layout (Struct of Arrays -> Contiguous Structures)**
-      *Background:* `CFolder` currently manages five separate heap-allocated pointer arrays (`names`, `children`, `sizes`, `actualsizes`, `times`) through manual `malloc`/`free` and reallocation in `MoreEntries()`. Refactoring this into a single contiguous struct (e.g., `struct FolderEntry`) or an arena-backed contiguous array improves CPU cache locality during treemap layout traversal and sorting passes, while replacing error-prone manual memory management with clean RAII semantics.
+      `CFolder` manages five separately allocated arrays (`names`, `children`,
+      `sizes`, `actualsizes`, `times`). Consider a single array of entries with
+      automatic lifetime management. Measure layout and sorting performance
+      before assuming a cache benefit.
 - [x] Add a line-ending policy with `.gitattributes`.
 
 ## Platform & UI Modernization
 
 - [x] **64-bit (x64) and ARM64 Build Support**
-      Implemented Win32, x64, and ARM64 build presets and CI builds. CI executes tests on x86/x64; ARM64 currently has build coverage only.
+      Implemented Win32, x64, and ARM64 build presets and CI builds. CI runs tests on Win32 and x64. ARM64 has build and embedded manifest checks only.
 - [x] **High-DPI Support (Per-Monitor V2) & Classic 3D Character Preservation**
-      *Background:* SpaceMonger retains its authentic, beloved 1990s retro 3D beveled toolbar buttons and crisp pixel typography while adding modern `PerMonitorV2` DPI awareness, long path support, and flicker-free button state updates.
+      The application declares PerMonitorV2 and long-path awareness.
+      The toolbar retains its beveled buttons and scales icons and text.
 - [ ] **Dark Mode Theme**: Optional Dark Mode palette for the treemap background, borders, and tooltip windows.
 - [ ] **Custom Folder & UNC Path Scanning**: Add modern folder picker (`IFileOpenDialog` with `FOS_PICKFOLDERS`) to support scanning specific folders, mount points, and network shares.
 - [ ] **Filters and Exclusions (Low Priority)**: Add the ability to ignore certain paths (e.g., `.git`, `node_modules`) or filter by file extensions.
@@ -140,14 +150,14 @@ button borders or introduce blue hover boxes.
 
 ### Keep scanning asynchronous and bounded
 
-Run directory enumeration on a limited pool of background workers so the UI
+Run initial volume queries and directory enumeration on background workers so the UI
 can process input and cancellation while the disk is busy. The default pool
 uses 2 to 16 workers, with 4 when the hardware thread count is unknown.
 
 ### Show the treemap while scanning
 
 Users should be able to spot large folders before the scan finishes. Render
-snapshots as results arrive, skip unchanged frames and limit updates to
+snapshots when entries, scanned bytes or free space change. Limit updates to
 once every 250 ms to leave time for scanning.
 
 ### Support Unicode and per-monitor DPI
@@ -170,3 +180,41 @@ Use the [live scan benchmark](docs/LIVE_SCAN_BENCHMARK.md) to compare scan
 throughput and lock contention on the same workload. Verify file counts and
 byte totals before interpreting timings. Record the workload and machine
 alongside results so readers can judge where the measurements apply.
+
+## Historical benchmark baseline
+
+The following measurements predate the December 2026 batching and incremental
+size propagation changes described under [Performance Optimizations](#performance-optimizations).
+The current benchmark counts worker lock acquisitions directly.
+
+- [x] Benchmark live-layout mutex hold time and scan throughput before implementing incremental size propagation.
+      The opt-in benchmark and run instructions are in
+      `docs/LIVE_SCAN_BENCHMARK.md`. On 2026-10-16, a Release x64 run on Windows
+      10.0 build 26300 (AMD64 Family 26 Model 68 Stepping 0, AuthenticAMD;
+      16 logical processors and 16 default scan workers) used 2,000 directories
+      × 1,000 files and three alternating scan-only/live-layout pairs. All six
+      samples matched the independent manifest: 2,000,000 files, 2,000 folders,
+      and 4,098,266,080 selected logical bytes. Each live sample made two
+      cadence-triggered layouts: an empty startup snapshot and one populated
+      snapshot (1,339–1,776 treemap nodes), for six calls total and three
+      populated calls. Median scan-only throughput was 4,698,800 files/s and
+      9,628,466,081 bytes/s (0.426 s); live layout was 4,559,505 files/s and
+      9,343,032,495 bytes/s (0.439 s), a −2.96% change and 13 ms longer median
+      wall time. Layout held the tree mutex for 12.778 ms total over six calls
+      (2.130 ms mean, 6.276 ms max; p95 bucket upper bound 4.194 ms) and waited
+      0.019 ms total (0.016 ms max; p95 upper bound 0.004096 ms). Empty startup
+      calls rounded to 0.000 ms hold; populated calls averaged about 4.26 ms.
+      Worker mutation totals were derived from the verified file+folder count:
+      6,006,000 acquisitions per mode across three runs. Instrumentation timed
+      one deterministic mutation in 256 per worker. Scan-only sampled 23,489
+      locks (71.703 ms wait, 3.053 µs mean, 0.500 ms max, p95 ≤16.384 µs; hold
+      4.555 ms total, 0.194 µs mean, 0.078 ms max, p95 ≤0.512 µs). Live sampled
+      23,488 locks (78.088 ms wait, 3.325 µs mean, 0.452 ms max, p95 ≤16.384 µs;
+      hold 4.888 ms total, 0.208 µs mean, 0.085 ms max, p95 ≤0.512 µs).
+      Fixture creation took 162.884 s, cleanup 67.131 s, and approximate
+      temp-volume free-space change was 7.303 GB. We deferred incremental
+      propagation because live layout added 13 ms per scan on this host and
+      populated layout lock hold averaged 4.26 ms per call. This result
+      is limited to this machine and deterministic fixture. Alternating order
+      reduces but does not remove cache/order effects; larger-than-2M and
+      real-drive workloads remain unverified.

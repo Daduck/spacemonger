@@ -78,8 +78,8 @@ enum {
 #define TipWnd_SetText(hwnd, text) \
 	SendMessage(hwnd, WM_SETTEXT, 0, (WPARAM)(text))
 #define TipWnd_GetText(hwnd, buffer, buflen) \
-	SendMessage(hwnd, WM_GETTEXT, (WPARAM)(buffer), (LPARAM)(buflen))
-#define TipWnd_GetTextLength(wnd) \
+	SendMessage(hwnd, WM_GETTEXT, (WPARAM)(buflen), (LPARAM)(buffer))
+#define TipWnd_GetTextLength(hwnd) \
 	SendMessage(hwnd, WM_GETTEXTLENGTH, 0, 0)
 #define TipWnd_SetIcon(hwnd, type, icon) \
 	SendMessage(hwnd, WM_SETICON, (WPARAM)(type), (LPARAM)(icon))
@@ -113,6 +113,11 @@ enum {
 /***************************************************************************/
 
 #ifdef __cplusplus
+inline int SM_TipDelay(LPARAM delay)
+{
+	return delay < 1 ? 1 : delay > 99999 ? 99999 : static_cast<int>(delay);
+}
+
 extern "C" {
 #endif
 

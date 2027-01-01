@@ -5,26 +5,46 @@ interface, background scanning, and a live treemap.
 
 Download the standalone executable from
 [the release website](https://andedammen.dk/spacemonger).
-No installer or companion files are required.
+Choose the x86, x64 or ARM64 executable for your system. No installer or
+companion files are required.
+
+The latest published version is [v1.4.6](https://github.com/Daduck/spacemonger/releases/tag/v1.4.6).
+The instructions below describe the current source. See the
+[unreleased changes](BACKLOG.md#unreleased) for fixes since that release.
 
 - [Build and test instructions](BUILDING.md): Visual Studio 2022, CMake, and Win32/x64/ARM64 presets.
-- [User guide and limitations](README.TXT): usage, disk accounting, and partial scan results.
+- [User guide and change history](README.TXT): usage, disk accounting, and partial scan results.
 - [Architectural decisions](BACKLOG.md#architectural-decisions) explain which design choices to preserve and why.
 - [Backlog](BACKLOG.md) tracks priorities and completed work.
 - [License](LICENSE.txt).
 
-The build explicitly selects C++17 and Unicode. Filesystem paths and names
-remain wide strings through the MFC UI and Windows shell actions. Treemap names
-keep the classic Small Fonts face where it supports their characters and use
-an installed Unicode font for unsupported scripts. Live updates run at most
-every 250 ms and skip unchanged scans. Failed roots are reported as errors;
-unreadable or depth-limited subtrees produce a non-modal partial-result notice.
-Partial whole-drive scans also show an “Unavailable (estimate)” treemap block
-for unaccounted volume usage when the caller and volume free-space totals
-agree. Canceling a rescan keeps the last successful result. Deletion requires
-confirmation and updates folder totals and counts even with auto-rescan off.
+## Reading the map
 
-Historical implementation records:
+Choose **Open** to scan a drive. The treemap refreshes at most once every
+250 ms when the entry count, scanned bytes or free space changes. Double-click a
+folder header to zoom in. Right-click an item for **Properties** or use
+**Setup** on the toolbar to change display settings. In narrow windows,
+use the **»** menu to reach hidden toolbar commands.
+
+- Rectangle area represents estimated disk usage. File tips can show both
+  logical size and estimated usage. Hard links count once per directory
+  entry. The scanner skips symbolic links, junctions and other name-surrogate
+  reparse points. For offline, unpinned and recall-marked files it queries
+  allocation metadata without reading file contents. A failed lookup counts
+  as zero bytes and may understate local usage.
+- If the root cannot be read, the scan fails. If a subtree is inaccessible or
+  exceeds the depth limit, the result is partial. Click the skipped-folder
+  notice to inspect up to 4,096 recorded paths. On a partial whole-drive
+  scan, “Unavailable (estimate)” represents the positive difference between
+  used space and scanned usage when caller and volume free space agree.
+- A cancelled or failed rescan restores the previous tree, zoom and any
+  selection still visible. Volume queries run on a worker thread. Pending
+  filesystem calls can delay shutdown after you click **Cancel**.
+- Deletion requires confirmation. After Windows reports success, SpaceMonger
+  updates the tree and counts even with automatic rescanning off. Reload the
+  drive to measure free space again.
+
+## Implementation history
 
 - [Treemap design](docs/superpowers/specs/2026-08-15-treemap-layout-engine-design.md)
 - [Treemap plan](docs/superpowers/plans/2026-08-15-treemap-layout-engine.md)

@@ -2,6 +2,7 @@
 #include "Folder.h"
 #include "DiskUsage.h"
 #include "PathUtil.h"
+#include "ScanAccounting.h"
 
 #include <windows.h>
 #include <algorithm>
@@ -144,13 +145,25 @@ AsyncScanEngine::~AsyncScanEngine()
 	}
 }
 
-bool AsyncScanEngine::StartScan(const std::wstring& rootPath, ui64 clusterMask, bool aligned, unsigned int threadCount) try
+bool AsyncScanEngine::StartScan(const std::wstring& rootPath, ui64 clusterMask, bool aligned, unsigned int threadCount)
+{
+	return StartScanImpl(rootPath, clusterMask, aligned, threadCount, false);
+}
+
+bool AsyncScanEngine::StartVolumeScan(const std::wstring& rootPath, unsigned int threadCount)
+{
+	return StartScanImpl(rootPath, 0, true, threadCount, true);
+}
+
+bool AsyncScanEngine::StartScanImpl(const std::wstring& rootPath, ui64 clusterMask, bool aligned,
+	unsigned int threadCount, bool queryVolume) try
 {
 	if (m_running.load()) return false;
 
-	m_failed.store(false);
+	m_fatalError.store(ERROR_SUCCESS);
 	m_complete.store(false);
 	m_firstError.store(ERROR_SUCCESS);
+	m_queryVolume = queryVolume;
 	m_rootPath = rootPath;
 	m_clusterMask = clusterMask;
 	m_aligned = aligned;
@@ -182,6 +195,7 @@ bool AsyncScanEngine::StartScan(const std::wstring& rootPath, ui64 clusterMask, 
 
 	{
 		std::lock_guard<std::mutex> lock(m_pathMutex);
+		m_volume = {};
 		m_latestPath = rootPath;
 	}
 
@@ -219,20 +233,54 @@ bool AsyncScanEngine::StartScan(const std::wstring& rootPath, ui64 clusterMask, 
 
 	return true;
 } catch (const std::bad_alloc&) {
-	Abort(true);
+	Abort(ERROR_NOT_ENOUGH_MEMORY);
 	WaitForCompletion();
 	return false;
 }
 catch (const std::system_error&) {
-	m_firstError.store(ERROR_NO_SYSTEM_RESOURCES);
-	Abort(true);
+	Abort(ERROR_NO_SYSTEM_RESOURCES);
 	WaitForCompletion();
 	return false;
 }
 
+void AsyncScanEngine::QueryVolume()
+{
+	// Only the root task runs at this point. It publishes the size policy to
+	// the other workers when it queues child tasks, and metadata to the UI
+	// under the progress lock. Never hold a mutex during a volume query.
+	const auto path = PathUtil::RemoveLongPathPrefix(m_rootPath);
+	ScanVolumeInfo volume;
+	DWORD sectors = 0, bytes = 0, freeClusters = 0, clusters = 0;
+	if (GetDiskFreeSpaceW(path.c_str(), &sectors, &bytes, &freeClusters, &clusters))
+		volume.clusterSize = (ui64)bytes * sectors;
+	if (m_cancelled.load()) return;
+
+	ULARGE_INTEGER available{}, total{}, volumeFree{};
+	const BOOL gotCapacity = GetDiskFreeSpaceExW(path.c_str(), &available, &total, &volumeFree);
+	if (m_cancelled.load()) return;
+	if (!gotCapacity) {
+		total.QuadPart = volume.clusterSize * clusters;
+		available.QuadPart = volumeFree.QuadPart = volume.clusterSize * freeClusters;
+	}
+	volume.totalSpace = total.QuadPart;
+	const auto capacity = ComputeCapacity(volume.totalSpace, available.QuadPart, volumeFree.QuadPart);
+	volume.freeSpace = capacity.free;
+	volume.usedSpace = capacity.used;
+	// Only the extended API lets us compare caller and volume free space.
+	volume.wholeVolume = gotCapacity && capacity.wholeVolume;
+	wchar_t volumePath[MAX_PATH]{};
+	volume.isVolumeRoot = GetVolumePathNameW(path.c_str(), volumePath, _countof(volumePath))
+		&& _wcsicmp(path.c_str(), volumePath) == 0;
+
+	m_clusterMask = volume.clusterSize - 1;
+	m_aligned = volume.clusterSize != 0 && (volume.clusterSize & m_clusterMask) == 0;
+	std::lock_guard<std::mutex> lock(m_pathMutex);
+	m_volume = volume;
+}
+
 void AsyncScanEngine::WorkerThread(size_t workerIndex)
 {
-	while (!m_stopWorkers.load()) {
+	for (;;) {
 		try {
 			ScanTask task;
 			{
@@ -241,17 +289,20 @@ void AsyncScanEngine::WorkerThread(size_t workerIndex)
 					return m_stopWorkers.load() || !m_taskQueue.empty();
 				});
 
-				if (m_stopWorkers.load()) break;
-				if (m_taskQueue.empty()) continue;
+				// RequestStop drains queued work. Only cancellation may abandon
+				// a task whose pending count has already been published.
+				if (m_cancelled.load() || m_taskQueue.empty()) break;
 
 				task = std::move(m_taskQueue.front());
 				m_taskQueue.pop();
 			}
 
+			if (task.depth == 0 && m_queryVolume && !m_cancelled.load())
+				QueryVolume();
 			if (!m_cancelled.load())
 				ScanSubtree(workerIndex, task.targetFolder, task.path, task.depth);
 		} catch (const std::bad_alloc&) {
-			Abort(true);
+			Abort(ERROR_NOT_ENOUGH_MEMORY);
 			break;
 		}
 
@@ -263,6 +314,11 @@ void AsyncScanEngine::WorkerThread(size_t workerIndex)
 	}
 
 	m_activeWorkers.fetch_sub(1);
+}
+
+static ui64 FileTimeValue(const FILETIME& time)
+{
+	return ((ui64)time.dwHighDateTime << 32) | time.dwLowDateTime;
 }
 
 static void PropagateSizeDeltaLocked(CFolder* folder, ui64 sizeDelta)
@@ -300,6 +356,7 @@ void AsyncScanEngine::ScanSubtree(size_t workerIndex, CFolder* folder, std::wstr
 	} findHandle{handle};
 	path.resize(baseLength);
 	if (handle == INVALID_HANDLE_VALUE) {
+		if (m_cancelled.load()) return;
 		// FindFirstFileEx reports FILE_NOT_FOUND for an existing empty directory.
 		if (enumerationError == ERROR_FILE_NOT_FOUND) {
 			DWORD attributes = GetFileAttributesW(path.c_str());
@@ -350,7 +407,7 @@ void AsyncScanEngine::ScanSubtree(size_t workerIndex, CFolder* folder, std::wstr
 		}
 		pendingFiles.clear();
 		if (!ok) {
-			Abort(true);
+			Abort(ERROR_NOT_ENOUGH_MEMORY);
 			return false;
 		}
 		return true;
@@ -379,7 +436,7 @@ void AsyncScanEngine::ScanSubtree(size_t workerIndex, CFolder* folder, std::wstr
 
 			FoundChildDir dir;
 			dir.name = finddata.cFileName;
-			dir.writeTime = *(ui64 *)&finddata.ftLastWriteTime;
+			dir.writeTime = FileTimeValue(finddata.ftLastWriteTime);
 			subdirs.push_back(std::move(dir));
 		} else {
 			m_numFiles.fetch_add(1, std::memory_order_relaxed);
@@ -402,10 +459,10 @@ void AsyncScanEngine::ScanSubtree(size_t workerIndex, CFolder* folder, std::wstr
 			wchar_t* arenaName = SM_ArenaWcsDup(workerArena, finddata.cFileName, (int)wcslen(finddata.cFileName));
 			if (arenaName == nullptr) {
 				flushFileBatch();
-				Abort(true);
+				Abort(ERROR_NOT_ENOUGH_MEMORY);
 				break;
 			}
-			pendingFiles.push_back(PendingFile{arenaName, size, actualsize, *(ui64 *)&finddata.ftLastWriteTime});
+			pendingFiles.push_back(PendingFile{arenaName, size, actualsize, FileTimeValue(finddata.ftLastWriteTime)});
 			if (pendingFiles.size() >= kFileBatchSize) {
 				if (!flushFileBatch()) break;
 			}
@@ -448,7 +505,7 @@ void AsyncScanEngine::ScanSubtree(size_t workerIndex, CFolder* folder, std::wstr
 		wchar_t* arenaName = SM_ArenaWcsDup(workerArena, dir.name.c_str(), (int)dir.name.length());
 		if (arenaName == nullptr) {
 			for (auto& p : prepared) delete p.child;
-			Abort(true);
+			Abort(ERROR_NOT_ENOUGH_MEMORY);
 			return;
 		}
 		CFolder* child = nullptr;
@@ -475,7 +532,7 @@ void AsyncScanEngine::ScanSubtree(size_t workerIndex, CFolder* folder, std::wstr
 		for (size_t i = 0; i < prepared.size(); ++i) {
 			if (!folder->AddPreAllocatedFolder(prepared[i].arenaName, prepared[i].child, prepared[i].writeTime)) {
 				for (size_t j = i; j < prepared.size(); ++j) delete prepared[j].child;
-				Abort(true);
+				Abort(ERROR_NOT_ENOUGH_MEMORY);
 				return;
 			}
 		}
@@ -511,6 +568,8 @@ void AsyncScanEngine::ScanSubtree(size_t workerIndex, CFolder* folder, std::wstr
 
 void AsyncScanEngine::RecordScanError(unsigned long error, bool rootFailure, const std::wstring& path)
 {
+	// CancelSynchronousIo can interrupt even the first lookup of the root.
+	if (m_cancelled.load()) return;
 	m_skippedDirectories.fetch_add(1);
 	unsigned long expected = ERROR_SUCCESS;
 	m_firstError.compare_exchange_strong(expected, error);
@@ -520,15 +579,14 @@ void AsyncScanEngine::RecordScanError(unsigned long error, bool rootFailure, con
 			m_skippedPaths.push_back(PathUtil::RemoveLongPathPrefix(path));
 		}
 	}
-	if (rootFailure) Abort(true);
+	if (rootFailure) Abort(error);
 }
 
-void AsyncScanEngine::Abort(bool failed)
+void AsyncScanEngine::Abort(unsigned long fatalError)
 {
-	if (failed) {
-		m_failed.store(true);
+	if (fatalError != ERROR_SUCCESS) {
 		unsigned long expected = ERROR_SUCCESS;
-		m_firstError.compare_exchange_strong(expected, ERROR_NOT_ENOUGH_MEMORY);
+		m_fatalError.compare_exchange_strong(expected, fatalError);
 	}
 	// The stop/cancel flags are set while holding the queue mutex so that a worker
 	// checking its wait predicate can never miss the notify that follows (a notify
@@ -606,7 +664,7 @@ void AsyncScanEngine::WaitForCompletion()
 			m_rootFolder->Finalize();
 			m_complete.store(true);
 		} catch (const std::bad_alloc&) {
-			Abort(true);
+			Abort(ERROR_NOT_ENOUGH_MEMORY);
 		}
 	}
 
@@ -620,8 +678,9 @@ ScanProgress AsyncScanEngine::GetProgress() const
 	p.numFolders = m_numFolders.load(std::memory_order_relaxed);
 	p.bytesScanned = m_bytesScanned.load(std::memory_order_relaxed);
 	p.skippedDirectories = m_skippedDirectories.load();
-	p.firstError = m_firstError.load();
-	p.isFailed = m_failed.load();
+	const auto fatalError = m_fatalError.load();
+	p.isFailed = fatalError != ERROR_SUCCESS;
+	p.firstError = p.isFailed ? fatalError : m_firstError.load();
 	p.isComplete = m_complete.load() && p.skippedDirectories == 0;
 	p.isPartial = m_complete.load() && p.skippedDirectories != 0;
 	p.isCancelled = m_cancelled.load() && !p.isFailed;
@@ -629,6 +688,7 @@ ScanProgress AsyncScanEngine::GetProgress() const
 	{
 		std::lock_guard<std::mutex> lock(m_pathMutex);
 		p.currentPath = m_latestPath;
+		p.volume = m_volume;
 	}
 	return p;
 }
@@ -652,7 +712,7 @@ bool AsyncScanEngine::IsFinished() const
 
 bool AsyncScanEngine::IsCancelled() const
 {
-	return m_cancelled.load() && !m_failed.load();
+	return m_cancelled.load() && m_fatalError.load() == ERROR_SUCCESS;
 }
 
 CFolder* AsyncScanEngine::DetachResult(CStringArena& targetArena)

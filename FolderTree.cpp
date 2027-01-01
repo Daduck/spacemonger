@@ -65,20 +65,15 @@ BOOL CFolderTree::Scan(const CString &path, BOOL includespace, CWnd *modalwin)
 	dialog.Reset();
 
 	m_path = path;
-	GetSpace(path);
 
 	std::wstring widePath(path.GetString());
 	std::wstring absPath = PathUtil::GetAbsolutePath(widePath);
 	absPath = PathUtil::EnsureTrailingBackslash(absPath);
-	wchar_t volumePath[MAX_PATH] = { 0 };
-	bool isVolumeRoot = GetVolumePathNameW(absPath.c_str(), volumePath, _countof(volumePath))
-		&& _wcsicmp(absPath.c_str(), volumePath) == 0;
 	std::wstring preparedPath = PathUtil::PrepareLongPath(absPath);
 	preparedPath = PathUtil::EnsureTrailingBackslash(preparedPath);
-	BOOL aligned = (clustersize != 0 && (clustersize & (clustersize - 1)) == 0);
 
 	AsyncScanEngine engine;
-	if (!engine.StartScan(preparedPath, clustersize - 1, aligned)) {
+	if (!engine.StartVolumeScan(preparedPath)) {
 		dialog.DestroyWindow();
 		CString message;
 		message.Format(CurLang->scan_failed_format, engine.GetProgress().firstError);
@@ -107,6 +102,7 @@ BOOL CFolderTree::Scan(const CString &path, BOOL includespace, CWnd *modalwin)
 	DWORD last_render_tick = 0;
 	ui64 last_render_bytes = (ui64)-1;
 	ui64 last_render_entries = (ui64)-1;
+	ui64 last_render_free = 0;
 	do {
 		if (!pumpMessages()) return 0;
 
@@ -119,7 +115,8 @@ BOOL CFolderTree::Scan(const CString &path, BOOL includespace, CWnd *modalwin)
 		DWORD now = ::GetTickCount();
 		if (now - last_ui_tick >= 50) {
 			last_ui_tick = now;
-			dialog.UpdateFromProgress(engine.GetProgress(), usedspace);
+			ScanProgress progress = engine.GetProgress();
+			dialog.UpdateFromProgress(progress, progress.volume.usedSpace);
 		}
 
 		if (now - last_render_tick >= 250) {
@@ -130,10 +127,12 @@ BOOL CFolderTree::Scan(const CString &path, BOOL includespace, CWnd *modalwin)
 				// (it holds the tree lock), so skip it when nothing changed.
 				ScanProgress progress = engine.GetProgress();
 				ui64 entries = progress.numFiles + progress.numFolders;
-				if (progress.bytesScanned != last_render_bytes || entries != last_render_entries) {
+				if (progress.bytesScanned != last_render_bytes || entries != last_render_entries
+					|| progress.volume.freeSpace != last_render_free) {
 					last_render_bytes = progress.bytesScanned;
 					last_render_entries = entries;
-					fv->UpdateLiveScanLayout(engine, totalspace, freespace);
+					last_render_free = progress.volume.freeSpace;
+					fv->UpdateLiveScanLayout(engine, progress.volume.totalSpace, progress.volume.freeSpace);
 				}
 			}
 		}
@@ -175,13 +174,18 @@ BOOL CFolderTree::Scan(const CString &path, BOOL includespace, CWnd *modalwin)
 	numfiles = resultProgress.numFiles;
 	numfolders = resultProgress.numFolders;
 	filespace = resultProgress.bytesScanned;
+	totalspace = resultProgress.volume.totalSpace;
+	freespace = resultProgress.volume.freeSpace;
+	usedspace = resultProgress.volume.usedSpace;
+	clustersize = resultProgress.volume.clusterSize;
+	wholeVolume = resultProgress.volume.wholeVolume;
 
 	dialog.UpdateFromProgress(resultProgress, usedspace);
 	if (includespace && !root->AddFileWithArena(nameArena, L"<", 1, freespace, freespace, 0))
 		throw std::bad_alloc();
 
 	const ui64 unaccounted = ComputeUnaccountedSpace(usedspace, filespace);
-	if (resultProgress.isPartial && isVolumeRoot && wholeVolume && unaccounted > 0) {
+	if (resultProgress.isPartial && resultProgress.volume.isVolumeRoot && wholeVolume && unaccounted > 0) {
 		std::wstring name = L"|";
 		name += CurLang->scan_unavailable;
 		if (!root->AddFileWithArena(nameArena, name.c_str(), (ui32)name.size(), unaccounted, unaccounted, 0))
@@ -204,24 +208,6 @@ BOOL CFolderTree::Scan(const CString &path, BOOL includespace, CWnd *modalwin)
 	}
 
 	return 1;
-}
-
-void CFolderTree::GetSpace(const CString &path)
-{
-	DWORD sectors = 0, bytes = 0, freeClusters = 0, clusters = 0;
-	BOOL gotClusters = GetDiskFreeSpaceW(path, &sectors, &bytes, &freeClusters, &clusters);
-	clustersize = gotClusters ? (ui64)bytes * sectors : 1;
-
-	ULARGE_INTEGER available{}, total{}, volumeFree{};
-	if (!GetDiskFreeSpaceExW(path, &available, &total, &volumeFree)) {
-		total.QuadPart = clustersize * clusters;
-		available.QuadPart = volumeFree.QuadPart = clustersize * freeClusters;
-	}
-	totalspace = total.QuadPart;
-	const auto capacity = ComputeCapacity(totalspace, available.QuadPart, volumeFree.QuadPart);
-	freespace = capacity.free;
-	usedspace = capacity.used;
-	wholeVolume = capacity.wholeVolume;
 }
 
 CFolder *CFolderTree::GetRoot(void)

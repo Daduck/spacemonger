@@ -26,6 +26,7 @@
 enum class ToolbarItemKind {
 	Button,
 	Separator,
+	Overflow,
 };
 
 struct ToolbarItemSpec {
@@ -148,10 +149,75 @@ inline void ComputeToolbarLayout(
 	outTotalWidth = x + barPadX;
 }
 
+// Keep the original command order. An overflow button takes the index of
+// the first omitted item, so the popup can use the same specs and state.
+inline RECT FitToolbarLayout(const std::vector<ToolbarItemLayout>& full,
+	UINT dpi, int width, int noticeWidth, std::vector<ToolbarItemLayout>& visible)
+{
+	visible.clear();
+	RECT notice{};
+	if (width <= 0 || full.empty()) return notice;
+
+	const int pad = SM_ScaleForDpi(3, dpi);
+	const int gap = SM_ScaleMin1(1, dpi);
+	const int buttonWidth = SM_ScaleForDpi(24, dpi);
+	const int right = (std::max)(1, width - pad);
+	const int left = (std::min)(pad, right - 1);
+	int limit = right;
+	if (noticeWidth > 0 && right - left >= gap + 2) {
+		const int reserved = (std::min)(buttonWidth, (right - left - gap) / 2);
+		notice = full.front().bounds;
+		notice.right = right;
+		notice.left = (std::max)(left + reserved + gap, right - noticeWidth);
+		limit = notice.left - gap;
+	}
+
+	if (full.back().bounds.right <= limit) {
+		visible = full;
+		return notice;
+	}
+
+	for (const auto& item : full) {
+		if (item.bounds.right + gap + buttonWidth > limit) break;
+		visible.push_back(item);
+	}
+	while (!visible.empty() && visible.back().kind == ToolbarItemKind::Separator)
+		visible.pop_back();
+
+	ToolbarItemLayout more{};
+	more.kind = ToolbarItemKind::Overflow;
+	more.iconIndex = -1;
+	more.bounds = full.front().bounds;
+	more.bounds.left = visible.empty() ? left : visible.back().bounds.right + gap;
+	more.bounds.right = (std::min)(limit, (int)more.bounds.left + buttonWidth);
+	visible.push_back(more);
+	return notice;
+}
+
+inline void FillToolbarOverflowMenu(HMENU menu, const std::vector<ToolbarItemSpec>& specs,
+	size_t first, const wchar_t* const labels[10], const BOOL enabled[10], const BOOL checked[10])
+{
+	bool separator = false;
+	for (size_t i = first; i < specs.size(); ++i) {
+		const auto& spec = specs[i];
+		if (spec.kind == ToolbarItemKind::Separator) {
+			separator = ::GetMenuItemCount(menu) > 0;
+			continue;
+		}
+		if (separator) ::AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+		separator = false;
+		const int icon = spec.iconIndex;
+		UINT flags = MF_STRING;
+		if (!enabled[icon]) flags |= MF_GRAYED;
+		if (checked[icon]) flags |= MF_CHECKED;
+		::AppendMenuW(menu, flags, spec.commandId, labels[icon]);
+	}
+}
+
 inline int HitTestToolbarItem(const std::vector<ToolbarItemLayout>& items, int x, int y)
 {
 	for (size_t i = 0; i < items.size(); ++i) {
-		if (items[i].kind != ToolbarItemKind::Button) continue;
+		if (items[i].kind == ToolbarItemKind::Separator) continue;
 		const RECT& r = items[i].bounds;
 		if (x >= r.left && x < r.right && y >= r.top && y < r.bottom) {
 			return (int)i;

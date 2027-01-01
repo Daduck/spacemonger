@@ -7,9 +7,7 @@
 
 namespace {
 	const wchar_t kProjectWebsiteUrl[] = L"https://andedammen.dk/spacemonger";
-	const char kProjectWebsiteUrlText[] = "https://andedammen.dk/spacemonger";
 	const wchar_t kReportBugUrl[] = L"https://github.com/Daduck/spacemonger/issues";
-	const char kReportBugUrlText[] = "https://github.com/Daduck/spacemonger/issues";
 }
 
 #ifdef _DEBUG
@@ -45,22 +43,31 @@ BOOL CAboutDialog::OnInitDialog()
 	return TRUE;
 }
 
-void CAboutDialog::OpenUrl(LPCWSTR url, LPCSTR urlText)
+BOOL CAboutDialog::LaunchBrowser(LPCWSTR url)
 {
-	HINSTANCE result = ShellExecuteW(m_hWnd, L"open", url, NULL, NULL, SW_SHOWNORMAL);
-	if ((INT_PTR)result <= 32) {
+	return (INT_PTR)ShellExecuteW(m_hWnd, L"open", url, NULL, NULL, SW_SHOWNORMAL) > 32;
+}
+
+void CAboutDialog::OpenUrl(LPCWSTR url)
+{
+	if (!LaunchBrowser(url)) {
 		CString message;
-		message.Format(CurLang->open_url_failed_format, urlText);
-		MessageBox(message, CurLang->about_spacemonger, MB_OK | MB_ICONERROR);
+		message.Format(CurLang->open_url_failed_format, url);
+		ShowOpenError(message);
 	}
+}
+
+void CAboutDialog::ShowOpenError(const CString& message)
+{
+	MessageBox(message, CurLang->about_spacemonger, MB_OK | MB_ICONERROR);
 }
 
 void CAboutDialog::OnProjectWebsite()
 {
-	OpenUrl(kProjectWebsiteUrl, kProjectWebsiteUrlText);
+	OpenUrl(kProjectWebsiteUrl);
 }
 
 void CAboutDialog::OnReportBug()
 {
-	OpenUrl(kReportBugUrl, kReportBugUrlText);
+	OpenUrl(kReportBugUrl);
 }

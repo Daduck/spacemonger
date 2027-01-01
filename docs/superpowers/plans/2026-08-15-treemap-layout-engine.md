@@ -1,12 +1,14 @@
 # Treemap Layout Engine Implementation Plan
 
-> **Implementation status (2026-12-13)**
+> **Implementation status (2027-01-01)**
 >
-> The C++17 TreemapEngine handles layout and hit testing. CFolderView
-> draws the result and clears stale selection when the layout changes.
+> [CFolderView](../../../FolderView.cpp) stores layout nodes in a vector,
+> clears selection on resize and uses DPI-scaled geometry for hit testing.
 > The engine sorts local indices as needed, so appending free space or
-> unavailable space requires no second recursive sort. Treemap_test
-> covers large-volume splits and App_resize checks selection and menus.
+> unavailable space requires no second recursive sort. [Treemap_test](../../../tests/Treemap_test.cpp)
+> covers large-volume splits and [App_resize](../../../tests/App_test.cpp)
+> checks selection and menus. `App_navigation` checks which file receives
+> a double-click and how the view restores zoom and selection on cancellation.
 > The original record follows for historical context.
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.

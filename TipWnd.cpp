@@ -28,12 +28,11 @@ struct TipWndInfo {
 	short int vpadding, hpadding;
 	unsigned char autoshow;
 	unsigned char autopos;
-	short int showdelay;
+	int showdelay;
 	UINT_PTR timer, hidetimer;
+	UINT_PTR nextShowId;
 	HWND owner;
 	int mousex, mousey;
-	BOOL hidden;
-	BOOL enabled;
 	int ourmousex, ourmousey;
 };
 
@@ -132,6 +131,40 @@ static void DrawMultilineText(HDC dc, TipWndInfo *info, POINT *point)
 	}
 }
 
+static void StopTip(HWND hwnd, TipWndInfo *info)
+{
+	if (info->timer) ::KillTimer(hwnd, info->timer);
+	if (info->hidetimer) ::KillTimer(hwnd, info->hidetimer);
+	info->timer = info->hidetimer = 0;
+	info->mousex = info->mousey = -32768;
+	info->ourmousex = info->ourmousey = -32768;
+	::ShowWindow(hwnd, SW_HIDE);
+}
+
+static void ScheduleTip(HWND hwnd, TipWndInfo *info)
+{
+	if (!info->autoshow || !::IsWindowEnabled(hwnd)) return;
+	// A killed timer can still have a queued WM_TIMER. Give each new
+	// display deadline its own ID so an earlier message cannot show it.
+	if (info->timer) ::KillTimer(hwnd, info->timer);
+	if (++info->nextShowId <= 2) info->nextShowId = 3;
+	info->timer = ::SetTimer(hwnd, info->nextShowId, info->showdelay, NULL);
+	if (!info->hidetimer) info->hidetimer = ::SetTimer(hwnd, 2, 250, NULL);
+	if (!info->timer || !info->hidetimer) StopTip(hwnd, info);
+}
+
+static BOOL IsOverTipOwner(HWND owner, POINT point)
+{
+	HWND wnd = ::WindowFromPoint(point);
+	if (!wnd || !owner) return FALSE;
+	if (wnd == owner) return TRUE;
+	// Never send a synchronous command to another application's window.
+	if (::GetWindowThreadProcessId(wnd, nullptr) != ::GetCurrentThreadId()) return FALSE;
+	wchar_t cname[32]{};
+	return ::GetClassNameW(wnd, cname, _countof(cname)) && !wcscmp(cname, CLASSNAME)
+		&& (HWND)::SendMessage(wnd, WM_COMMAND, TW_GET_OWNER, 0) == owner;
+}
+
 static LRESULT CALLBACK TipWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
 	TipWndInfo *info = (TipWndInfo *)::GetWindowLongPtr(hwnd, GWLP_USERDATA);
@@ -141,32 +174,23 @@ static LRESULT CALLBACK TipWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM l
 	switch (uMsg) {
 
 	case WM_CREATE:
-		info = (TipWndInfo *)malloc(sizeof(TipWndInfo));
+		info = (TipWndInfo *)calloc(1, sizeof(TipWndInfo));
 		if (!info) return -1;
-		info->icon = NULL;
-		info->text = NULL;
-		info->textlen = 0;
 		info->flags = TIPWND_ANCHOR_TOPLEFT|TIPWND_ALIGN_LEFT;
-		info->font = NULL;
-		info->defaultFont = NULL;
 		info->bgcolor = GetSysColor(COLOR_INFOBK);
 		info->bordercolor = RGB(0,0,0);
 		info->textcolor = GetSysColor(COLOR_INFOTEXT);
 		info->hpadding = 2;
 		info->vpadding = 2;
-		info->autoshow = 0;
-		info->autopos = 0;
 		info->showdelay = 1000;
-		info->owner = NULL;
 		info->mousex = info->mousey = -32768;
-		info->hidden = 0;
-		info->enabled = 1;
 		info->ourmousex = info->ourmousey = -32768;
 		::SetWindowLongPtr(hwnd, GWLP_USERDATA, (LONG_PTR)info);
 		return 0;
 
 	case WM_DESTROY:
 		if (info != NULL) {
+			::SetWindowLongPtr(hwnd, GWLP_USERDATA, 0);
 			if (info->font != NULL) ::DeleteObject(info->font);
 			if (info->defaultFont != NULL) ::DeleteObject(info->defaultFont);
 			if (info->text != NULL) free(info->text);
@@ -339,29 +363,9 @@ static LRESULT CALLBACK TipWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM l
 
 	case WM_ENABLE:
 		if (wParam) {
-			if (!info->enabled) {
-				info->enabled = 1;
-				if (info->autoshow) {
-					if (info->timer == 0)
-						info->timer = ::SetTimer(hwnd, 1, info->showdelay, NULL);
-					if (info->hidetimer == 0)
-						info->hidetimer = ::SetTimer(hwnd, 2, 250, NULL);
-				}
-			}
-		}
-		else {
-			if (info->enabled) {
-				info->enabled = 0;
-				if (info->timer != 0) ::KillTimer(hwnd, 1);
-				if (info->hidetimer != 0) ::KillTimer(hwnd, 2);
-				info->timer = 0;
-				info->hidetimer = 0;
-				if (info->autoshow) {
-					info->mousex = info->mousey = -32768;
-					info->ourmousex = info->ourmousey = -32768;
-					if (!info->hidden) info->hidden = 1, ::ShowWindow(hwnd, SW_HIDE);
-				}
-			}
+			ScheduleTip(hwnd, info);
+		} else {
+			StopTip(hwnd, info);
 		}
 		return 0;
 
@@ -413,7 +417,7 @@ static LRESULT CALLBACK TipWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM l
 			return 0;
 
 		case TW_GET_ANCHOR:
-			return (LRESULT)((info->flags >> 3) & (8|16|32|64));
+			return (LRESULT)((info->flags >> 3) & 15);
 
 		case TW_SET_ICONPOS:
 			if ((info->flags & 6) != ((lParam & 3) << 1)) {
@@ -457,20 +461,10 @@ static LRESULT CALLBACK TipWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM l
 			return (LRESULT)info->bordercolor;
 
 		case TW_SET_AUTOSHOW:
-			if (info->autoshow != lParam) {
+			if (info->autoshow != (lParam != 0)) {
 				info->autoshow = (lParam != 0);
-				if (info->timer != 0) {
-					::KillTimer(hwnd, info->timer);
-					info->timer = 0;
-				}
-				if (info->hidetimer != 0) {
-					::KillTimer(hwnd, info->hidetimer);
-					info->hidetimer = 0;
-				}
-				if (info->autoshow) {
-					info->timer = ::SetTimer(hwnd, 1, info->showdelay, NULL);
-					info->hidetimer = ::SetTimer(hwnd, 2, 250, NULL);
-				}
+				if (info->autoshow) ScheduleTip(hwnd, info);
+				else StopTip(hwnd, info);
 			}
 			return 0;
 
@@ -478,18 +472,8 @@ static LRESULT CALLBACK TipWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM l
 			return info->autoshow;
 
 		case TW_SET_SHOWDELAY:
-			if (info->showdelay != lParam) {
-				info->showdelay = (short int)lParam;
-				if (info->showdelay < 1) info->showdelay = 1;
-				if (info->timer != 0) {
-					::KillTimer(hwnd, info->timer);
-					info->timer = 0;
-					info->hidetimer = 0;
-				}
-				if (info->autoshow) {
-					info->timer = ::SetTimer(hwnd, 1, info->showdelay, NULL);
-				}
-			}
+			info->showdelay = SM_TipDelay(lParam);
+			if (info->timer) ScheduleTip(hwnd, info);
 			return 0;
 
 		case TW_GET_SHOWDELAY:
@@ -527,30 +511,29 @@ static LRESULT CALLBACK TipWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM l
 
 		case TW_REFLECT_MESSAGE:
 			{
-				MSG *msg = (MSG *)lParam;
-				if (msg->message == WM_LBUTTONDOWN || msg->message == WM_LBUTTONUP
-					|| msg->message == WM_RBUTTONDOWN || msg->message == WM_RBUTTONUP
-					|| msg->message == WM_MBUTTONDOWN || msg->message == WM_MBUTTONUP
-					|| msg->message == WM_MOUSEMOVE || msg->message == WM_KILLFOCUS
-					|| msg->message == WM_SETFOCUS || msg->message == WM_KEYDOWN
-					|| msg->message == WM_KEYUP) {
-					if (msg->message == WM_MOUSEMOVE) {
-						if (info->mousex == LOWORD(msg->lParam)
-							&& info->mousey == HIWORD(msg->lParam)) return 0;
-						info->mousex = LOWORD(msg->lParam);
-						info->mousey = HIWORD(msg->lParam);
-					}
-					if (info->timer != 0 && info->showdelay > 1) {
-						::KillTimer(hwnd, info->timer);
-						info->timer = 0;
-						info->hidetimer = 0;
-						info->mousex = info->mousey = -32768;
-						info->ourmousex = info->ourmousey = -32768;
-						if (!info->hidden) info->hidden = 1, ::ShowWindow(hwnd, SW_HIDE);
-					}
-					if (info->autoshow && msg->message != WM_KILLFOCUS) {
-						info->timer = ::SetTimer(hwnd, 1, info->showdelay, NULL);
-					}
+				const MSG *msg = (const MSG *)lParam;
+				if (!msg || !info->autoshow || !::IsWindowEnabled(hwnd)) return 0;
+				switch (msg->message) {
+				case WM_KILLFOCUS:
+					StopTip(hwnd, info);
+					break;
+				case WM_MOUSEMOVE:
+					if (info->mousex == LOWORD(msg->lParam) && info->mousey == HIWORD(msg->lParam))
+						return 0;
+					info->mousex = LOWORD(msg->lParam);
+					info->mousey = HIWORD(msg->lParam);
+					[[fallthrough]];
+				case WM_LBUTTONDOWN:
+				case WM_LBUTTONUP:
+				case WM_RBUTTONDOWN:
+				case WM_RBUTTONUP:
+				case WM_MBUTTONDOWN:
+				case WM_MBUTTONUP:
+				case WM_SETFOCUS:
+				case WM_KEYDOWN:
+				case WM_KEYUP:
+					ScheduleTip(hwnd, info);
+					break;
 				}
 			}
 			return 0;
@@ -590,68 +573,39 @@ static LRESULT CALLBACK TipWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM l
 		return 0;
 
 	case WM_TIMER:
-		if (wParam == 1) {
-			if (info->timer != 0) {
-				::KillTimer(hwnd, info->timer);
-				info->timer = 0;
-				info->hidetimer = 0;
+		{
+			// A timer message can be queued before KillTimer runs.
+			if (!wParam || (wParam != info->timer && wParam != info->hidetimer)) return 0;
+			POINT point{};
+			if (!info->autoshow || !::IsWindowEnabled(hwnd) || !::GetCursorPos(&point)
+				|| !IsOverTipOwner(info->owner, point)) {
+				StopTip(hwnd, info);
+				return 0;
 			}
-			if (info->autoshow) {
-				if (info->autopos) {
-					RECT rect;
-					POINT point;
-					::GetWindowRect(hwnd, &rect);
-					::GetCursorPos(&point);
-					UINT dpi = SM_GetWindowDpi(hwnd);
-					int offset = SM_ScaleForDpi(16, dpi);
-					RECT work = SM_GetMonitorWorkAreaForPoint(point);
-					int tipW = rect.right - rect.left;
-					int tipH = rect.bottom - rect.top;
-					int targetX = point.x + offset;
-					int targetY = point.y + offset;
-					if (targetX + tipW > work.right) targetX = work.right - tipW;
-					if (targetY + tipH > work.bottom) targetY = work.bottom - tipH;
-					if (targetX < work.left) targetX = work.left;
-					if (targetY < work.top) targetY = work.top;
-					if (rect.left != targetX || rect.top != targetY) {
-						::SetWindowPos(hwnd, NULL, targetX, targetY,
-							tipW, tipH, SWP_NOACTIVATE|SWP_NOZORDER);
-						info->ourmousex = info->ourmousey = -32768;
-					}
-					else ::RedrawWindow(hwnd, NULL, NULL, RDW_ERASE|RDW_INTERNALPAINT);
+			if (wParam != info->timer) return 0;
+			::KillTimer(hwnd, info->timer);
+			info->timer = 0;
+			if (info->autopos) {
+				RECT rect{};
+				if (!::GetWindowRect(hwnd, &rect)) return 0;
+				int offset = SM_ScaleForDpi(16, SM_GetWindowDpi(hwnd));
+				RECT work = SM_GetMonitorWorkAreaForPoint(point);
+				int tipW = rect.right - rect.left;
+				int tipH = rect.bottom - rect.top;
+				int targetX = point.x + offset;
+				int targetY = point.y + offset;
+				if (targetX + tipW > work.right) targetX = work.right - tipW;
+				if (targetY + tipH > work.bottom) targetY = work.bottom - tipH;
+				if (targetX < work.left) targetX = work.left;
+				if (targetY < work.top) targetY = work.top;
+				if (rect.left != targetX || rect.top != targetY) {
+					::SetWindowPos(hwnd, NULL, targetX, targetY,
+						tipW, tipH, SWP_NOACTIVATE | SWP_NOZORDER);
+					info->ourmousex = info->ourmousey = -32768;
 				}
-				if (::IsWindowEnabled(hwnd)) {
-					::BringWindowToTop(hwnd);
-					if (info->hidden) info->hidden = 0, ::ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-					::UpdateWindow(hwnd);
-				}
-				if (info->hidetimer == 0)
-					info->hidetimer = ::SetTimer(hwnd, 2, 250, NULL);
 			}
-		}
-		else if (wParam == 2) {
-			// If the mouse is no longer in the window and we're using autoshow,
-			// hide the tip with a quickness.
-			POINT point;
-			::GetCursorPos(&point);
-			HWND wnd = ::WindowFromPoint(point);
-			// If the window the mouse is over is a TipWnd, then the mouse is
-			// really just over that TipWnd's owner.
-			wchar_t cname[32];
-			cname[0] = 0;
-			if (wnd != NULL) ::GetClassNameW(wnd, cname, _countof(cname));
-			if (!wcscmp(cname, CLASSNAME))
-				wnd = (HWND)::SendMessage(wnd, WM_COMMAND, TW_GET_OWNER, 0);
-			// If the mouse has moved out of this TipWnd's owner, hide the TipWnd.
-			if (wnd != info->owner) {
-				::KillTimer(hwnd, info->timer);
-				::KillTimer(hwnd, info->hidetimer);
-				info->timer = 0;
-				info->hidetimer = 0;
-				info->mousex = info->mousey = -32768;
-				info->ourmousex = info->ourmousey = -32768;
-				if (!info->hidden) info->hidden = 1, ::ShowWindow(hwnd, SW_HIDE);
-			}
+			::ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+			::UpdateWindow(hwnd);
 		}
 		return 0;
 
@@ -714,7 +668,7 @@ HWND WINAPI ::CreateTipWndEz(HWND owner, int x, int y,
 	if (wnd == NULL) return NULL;
 
 	TipWnd_SetText(wnd, text);
-	TipWnd_SetIcon(wnd, icon, ICON_BIG);
+	TipWnd_SetIcon(wnd, ICON_BIG, icon);
 
 	if (showwnd) {
 		::BringWindowToTop(wnd);

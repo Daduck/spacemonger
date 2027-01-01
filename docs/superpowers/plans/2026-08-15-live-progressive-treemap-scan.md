@@ -1,11 +1,14 @@
 # Live Progressive Treemap Rendering During Scan Implementation Plan
 
-> **Implementation status (2026-12-13)**
+> **Implementation status (2027-01-01)**
 >
-> Workers propagate size changes in batches. The UI skips unchanged scans
-> and refreshes at most once every 250 ms. Layout holds the tree mutex.
-> Snapshots own their names and clear source pointers. The scanning
-> placeholder was removed. Canceling a rescan restores the previous result.
+> The [scanner](../../../AsyncScanEngine.cpp) batches up to 256 files per
+> tree update and attaches each directory's children together. Layout holds
+> the tree mutex. Snapshots own copied names and clear source pointers.
+> The root worker queries the volume. Changes in entry count, scanned bytes
+> or free space trigger a layout at most once every 250 ms. There is no
+> scanning placeholder. A failed or cancelled rescan restores the previous
+> tree, zoom and any selection that remains visible.
 > See the [benchmark](../../LIVE_SCAN_BENCHMARK.md) for measurements.
 > The original record follows for historical context.
 

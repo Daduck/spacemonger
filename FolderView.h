@@ -20,6 +20,15 @@ public:
 	void UpdateLiveScanLayout(AsyncScanEngine& engine, ui64 totalspace, ui64 freespace);
 	void ClearLiveScanLayout(void);
 	virtual void SetDocument(CFreeDoc *doc = NULL);
+	// Valid while the original document tree is retained after a cancelled or failed scan.
+	struct ViewState {
+		CFolder* root;
+		int zoom;
+		CFolder* source;
+		ui32 index;
+	};
+	ViewState CaptureViewState() const;
+	void RestoreViewState(CFreeDoc* doc, const ViewState& state);
 	virtual void SetPalette(void);
 
 	void BuildTitleReverse(CFolder *folder, CString &string);
@@ -81,6 +90,9 @@ protected:
 	void AnimateBox(const CRect &start, const CRect &end);
 	void SetupInfoTip(const TreemapNode *cur);
 	void SetupNameTip(const TreemapNode *cur);
+	void ResetTips();
+	void SetInfoTipIcon(HICON icon);
+	virtual void RunSelectedFile();
 	void SetNameTipFont(HFONT font);
 	void ReleaseBackBuffer(void);
 

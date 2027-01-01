@@ -28,11 +28,19 @@
 struct CFolder;
 class CFolderTree;
 
+struct ScanVolumeInfo {
+	ui64 clusterSize = 1;
+	ui64 totalSpace = 0, freeSpace = 0, usedSpace = 0;
+	bool wholeVolume = false;
+	bool isVolumeRoot = false;
+};
+
 struct ScanProgress {
 	ui64 numFiles;
 	ui64 numFolders;
 	ui64 bytesScanned;
 	std::wstring currentPath;
+	ScanVolumeInfo volume;
 	// Terminal outcomes: complete (no omissions), partial (usable result),
 	// failed (no usable result), or cancelled by the owner.
 	bool isComplete;
@@ -41,7 +49,7 @@ struct ScanProgress {
 	bool isFailed;
 	// Counts directly skipped/interrupted directories, not their descendants.
 	ui64 skippedDirectories;
-	unsigned long firstError;
+	unsigned long firstError; // Fatal error, otherwise first skipped directory.
 };
 
 #ifdef ASYNC_SCAN_BENCHMARK
@@ -62,6 +70,8 @@ public:
 	~AsyncScanEngine();
 
 	bool StartScan(const std::wstring& rootPath, ui64 clusterMask, bool aligned, unsigned int threadCount = 0);
+	// Query capacity and allocation units on the root worker, before enumeration.
+	bool StartVolumeScan(const std::wstring& rootPath, unsigned int threadCount = 0);
 	// Must be called from the thread that owns the engine (the one that called
 	// StartScan); it touches the worker-thread handles to break blocking I/O.
 	void Cancel();
@@ -97,13 +107,17 @@ public:
 #endif
 
 private:
+	friend struct AsyncScanTestAccess;
+	bool StartScanImpl(const std::wstring& rootPath, ui64 clusterMask, bool aligned, unsigned int threadCount, bool queryVolume);
+	void QueryVolume();
 	void WorkerThread(size_t workerIndex);
 	void ScanSubtree(size_t workerIndex, CFolder* folder, std::wstring& path, unsigned int depth);
 	// Flags-only cancellation, safe to call from worker threads.
-	void Abort(bool failed = false);
+	void Abort(unsigned long fatalError = 0);
 	void RecordScanError(unsigned long error, bool rootFailure, const std::wstring& path);
 
 	std::wstring m_rootPath;
+	bool m_queryVolume = false;
 	ui64 m_clusterMask;
 	bool m_aligned;
 	unsigned int m_numThreads;
@@ -131,7 +145,7 @@ private:
 	std::atomic<bool> m_cancelled{false};
 	std::atomic<bool> m_running{false};
 	std::atomic<bool> m_complete{false};
-	std::atomic<bool> m_failed{false};
+	std::atomic<unsigned long> m_fatalError{0};
 	std::atomic<ui64> m_skippedDirectories{0};
 	std::atomic<unsigned long> m_firstError{0};
 	static const size_t kMaxSkippedPaths = 4096;
@@ -144,6 +158,7 @@ private:
 
 	mutable std::mutex m_pathMutex;
 	std::wstring m_latestPath;
+	ScanVolumeInfo m_volume;
 
 	mutable std::mutex m_treeMutex;
 

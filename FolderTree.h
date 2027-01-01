@@ -13,7 +13,6 @@ public:
 	virtual ~CFolderTree();
 
 	BOOL LoadTree(const CString &path, BOOL includespace, CWnd *modalwin);
-	void GetSpace(const CString &path);
 	CFolder *GetRoot(void);
 
 	CFolder *SetCur(const CString &path);

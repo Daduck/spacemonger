@@ -56,12 +56,12 @@ static int sparse_files_need_allocated_size_lookup()
 	return 1;
 }
 
-static int cloud_placeholders_do_not_need_allocated_size_lookup()
+static int cloud_placeholders_need_local_metadata()
 {
-	CHECK(!SM_ShouldLoadAllocatedSize(FILE_ATTRIBUTE_OFFLINE));
-	CHECK(!SM_ShouldLoadAllocatedSize(FILE_ATTRIBUTE_UNPINNED));
-	CHECK(!SM_ShouldLoadAllocatedSize(FILE_ATTRIBUTE_RECALL_ON_OPEN));
-	CHECK(!SM_ShouldLoadAllocatedSize(FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS));
+	CHECK(SM_ShouldLoadAllocatedSize(FILE_ATTRIBUTE_OFFLINE));
+	CHECK(SM_ShouldLoadAllocatedSize(FILE_ATTRIBUTE_UNPINNED));
+	CHECK(SM_ShouldLoadAllocatedSize(FILE_ATTRIBUTE_RECALL_ON_OPEN));
+	CHECK(SM_ShouldLoadAllocatedSize(FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS));
 	return 1;
 }
 
@@ -77,7 +77,7 @@ static int sparse_files_use_allocated_size()
 	return 1;
 }
 
-static int unpinned_cloud_files_use_zero_local_size()
+static int cloud_files_count_only_known_local_bytes()
 {
 	SM_FILE_SIZE_INFO info;
 	info.logical_size = 50ULL * 1024ULL * 1024ULL * 1024ULL;
@@ -85,7 +85,11 @@ static int unpinned_cloud_files_use_zero_local_size()
 	info.attributes = FILE_ATTRIBUTE_UNPINNED;
 	info.has_allocated_size = 1;
 
-	CHECK(SM_ChooseDisplayedFileSize(&info, 4095, 0) == 0);
+	CHECK(SM_ChooseDisplayedFileSize(&info, 4095, 0) == 4096);
+	info.attributes |= FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_REPARSE_POINT;
+	CHECK(SM_ChooseDisplayedFileSize(&info, 4095, 1) == 4096);
+	info.has_allocated_size = 0;
+	CHECK(SM_ChooseDisplayedFileSize(&info, 4095, 1) == 0);
 	return 1;
 }
 
@@ -125,7 +129,15 @@ static int concurrent_allocated_size_lookup()
 	while (ready.load() != 16) std::this_thread::yield();
 	start.store(true);
 	for (auto& worker : workers) worker.join();
+	WIN32_FIND_DATAW cloud{};
+	cloud.dwFileAttributes = FILE_ATTRIBUTE_UNPINNED;
+	cloud.nFileSizeLow = 4096;
+	SM_FILE_SIZE_INFO metadata{};
+	int queried = SM_LoadFileSizeInfoW(file, &cloud, &metadata);
 	DeleteFileW(file);
+	CHECK(queried && metadata.has_allocated_size && metadata.allocated_size == 0);
+	CHECK(SM_LoadFileSizeInfoW(file, &cloud, &metadata) && !metadata.has_allocated_size);
+	CHECK(SM_ChooseDisplayedFileSize(&metadata, 4095, 1) == 0);
 	CHECK(failures.load() == 0);
 	return 1;
 }
@@ -137,9 +149,9 @@ int main()
 	if (!local_files_keep_zero_and_exact_cluster_sizes()) return 1;
 	if (!ordinary_files_do_not_need_allocated_size_lookup()) return 1;
 	if (!sparse_files_need_allocated_size_lookup()) return 1;
-	if (!cloud_placeholders_do_not_need_allocated_size_lookup()) return 1;
+	if (!cloud_placeholders_need_local_metadata()) return 1;
 	if (!sparse_files_use_allocated_size()) return 1;
-	if (!unpinned_cloud_files_use_zero_local_size()) return 1;
+	if (!cloud_files_count_only_known_local_bytes()) return 1;
 	if (!logical_size_is_preserved_for_details()) return 1;
 	return 0;
 }

@@ -4,9 +4,11 @@
 #include "lang.h"
 
 static const wchar_t *densitynames[] = {
-	L"Très peu de fichiers", L"Peu de fichiers", L"Normal", L"Beaucoup de fichiers",
+	L"Très peu de fichiers", L"Peu de fichiers", L"Peu dense", L"Normal", L"Beaucoup de fichiers",
 	L"Très dense", L"Densité maximale",
 };
+
+static_assert(_countof(densitynames) == CCurrentSettings::DensityCount);
 
 static const wchar_t *colornames[] = {
 	L"Arc-en-ciel", L"Couleurs Windows", L"Blanc", L"Gris clair", L"Gris foncé",

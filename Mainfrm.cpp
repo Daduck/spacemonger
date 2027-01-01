@@ -96,20 +96,11 @@ int CMainFrame::OnCreate(LPCREATESTRUCT lpCreateStruct)
 	SetIcon(hicon, 1);
 
 	m_dpi = SM_GetWindowDpi(m_hWnd);
-	UINT effectiveDpi = SM_ComputeEffectiveDpi(m_dpi, theApp.m_settings.ui_scale);
-
 	if (!m_toolbar.Create(this)) return(-1);
-	m_toolbar.SetDpi(effectiveDpi);
 
 	if (!m_scanNoticeButton.Create(L"", WS_CHILD | WS_CLIPSIBLINGS | BS_PUSHBUTTON | WS_TABSTOP,
 		CRect(0, 0, 1, 1), this, IDC_SCAN_NOTICE)) return(-1);
 	m_scanNoticeButton.ShowWindow(SW_HIDE);
-	UpdateNoticeFont();
-
-	CMenu *menu = GetSystemMenu(FALSE);
-	menu->AppendMenu(MF_SEPARATOR);
-	menu->AppendMenu(MF_STRING, ID_APP_ABOUT, CString(L"&")
-		+ CurLang->about_spacemonger + L"...");
 
 	WINDOWPLACEMENT w;
 	w.length = sizeof(WINDOWPLACEMENT);
@@ -120,7 +111,7 @@ int CMainFrame::OnCreate(LPCREATESTRUCT lpCreateStruct)
 	theApp.m_settings.rect.bottom = w.rcNormalPosition.bottom;
 	theApp.m_settings.showcmd = w.showCmd;
 
-	RecalcLayout(0);
+	ReloadLanguage();
 
 	return(0);
 }
@@ -169,9 +160,6 @@ void CMainFrame::RecalcLayout(BOOL bNotify)
 
 	m_bInRecalcLayout = TRUE;
 
-	first = wnd->GetWindow(GW_HWNDFIRST);
-	last = wnd->GetWindow(GW_HWNDLAST);
-
 	GetClientRect(&rectBorder);
 	rectBorder.OffsetRect(-rectBorder.left, -rectBorder.top);
 	width = rectBorder.right - rectBorder.left;
@@ -179,13 +167,12 @@ void CMainFrame::RecalcLayout(BOOL bNotify)
 	int barHeight = m_toolbar.GetPreferredHeight();
 	if (barHeight <= 0) barHeight = SM_ScaleForDpi(28, m_dpi);
 
-	m_toolbar.SetWindowPos(NULL, 0, 0, width, barHeight,
-		SWP_NOZORDER | SWP_NOACTIVATE);
-
+	int measuredW = 0;
 	if (::IsWindow(m_scanNoticeButton.m_hWnd) && m_scanNotice.IsVisible()) {
 		CString text;
 		m_scanNoticeButton.GetWindowText(text);
-		int measuredW = SM_ScaleForDpi(112, m_dpi);
+		UINT effectiveDpi = SM_ComputeEffectiveDpi(m_dpi, theApp.m_settings.ui_scale);
+		measuredW = SM_ScaleForDpi(112, effectiveDpi);
 		HDC dc = ::GetDC(m_scanNoticeButton.m_hWnd);
 		if (dc != NULL) {
 			HGDIOBJ oldFont = m_noticeFont.m_hObject != NULL
@@ -196,23 +183,20 @@ void CMainFrame::RecalcLayout(BOOL bNotify)
 			}
 			if (oldFont != NULL) ::SelectObject(dc, oldFont);
 			::ReleaseDC(m_scanNoticeButton.m_hWnd, dc);
-			measuredW = (std::max)(SM_ScaleForDpi(100, m_dpi), (int)sz.cx + SM_ScaleForDpi(20, m_dpi));
+			measuredW = (std::max)(SM_ScaleForDpi(100, effectiveDpi), (int)sz.cx + SM_ScaleForDpi(20, effectiveDpi));
 		}
-
-		int marginX = SM_ScaleForDpi(4, m_dpi);
-		int marginY = SM_ScaleForDpi(3, m_dpi);
-		int noticeHeight = (std::max)(SM_ScaleForDpi(18, m_dpi), barHeight - 2 * marginY);
-		int noticeWidth = (std::min)(measuredW, (std::max)(SM_ScaleForDpi(80, m_dpi), width / 4));
-		int noticeX = (std::max)(0, width - noticeWidth - marginX);
-		int noticeY = (barHeight - noticeHeight) / 2;
-
-		m_scanNoticeButton.SetWindowPos(&CWnd::wndTop,
-			noticeX, noticeY, noticeWidth, noticeHeight,
-			SWP_NOACTIVATE | SWP_SHOWWINDOW);
 	}
-	rectBorder.top += barHeight;
+	CRect notice = m_toolbar.FitToWidth(width, measuredW);
+	m_toolbar.SetWindowPos(NULL, 0, 0, width, barHeight,
+		SWP_NOZORDER | SWP_NOACTIVATE);
+	if (measuredW > 0)
+		m_scanNoticeButton.SetWindowPos(&CWnd::wndTop, notice.left, notice.top,
+			notice.Width(), notice.Height(), SWP_NOACTIVATE | SWP_SHOWWINDOW);
+	rectBorder.top = (std::min)(rectBorder.bottom, (LONG)barHeight);
 
 	// First count how many windows need to be rearranged
+	first = GetWindow(GW_CHILD);
+	last = first ? first->GetWindow(GW_HWNDLAST) : NULL;
 	numwnds = 0;
 	if (first != NULL) {
 		wnd = first;
@@ -248,12 +232,33 @@ void CMainFrame::SetScanNotice(ui64 skippedDirectories, DWORD firstError,
 	m_scanNotice.Set(skippedDirectories, firstError);
 	m_skippedPaths = paths;
 
-	CString text;
-	text.Format(CurLang->scan_partial_button_format, skippedDirectories);
-	m_scanNoticeButton.SetWindowText(text);
+	UpdateNoticeText();
 	m_scanNoticeButton.EnableWindow(TRUE);
 	m_scanNoticeButton.ShowWindow(SW_SHOWNORMAL);
 	RecalcLayout(0);
+}
+
+void CMainFrame::UpdateNoticeText()
+{
+	if (!m_scanNotice.IsVisible()) return;
+	CString text;
+	text.Format(CurLang->scan_partial_button_format, m_scanNotice.skippedDirectories);
+	m_scanNoticeButton.SetWindowText(text);
+}
+
+void CMainFrame::ReloadLanguage()
+{
+	if (CMenu* menu = GetSystemMenu(FALSE)) {
+		CString label = CString(L"&") + CurLang->about_spacemonger + L"...";
+		if (menu->GetMenuState(ID_APP_ABOUT, MF_BYCOMMAND) == (UINT)-1) {
+			menu->AppendMenu(MF_SEPARATOR);
+			menu->AppendMenu(MF_STRING, ID_APP_ABOUT, label);
+		} else {
+			menu->ModifyMenu(ID_APP_ABOUT, MF_BYCOMMAND | MF_STRING, ID_APP_ABOUT, label);
+		}
+	}
+	UpdateNoticeText();
+	ApplyUiScale(); // Re-measure translated labels before reserving notice space.
 }
 
 void CMainFrame::ClearScanNotice(void)
@@ -344,7 +349,7 @@ void CMainFrame::ApplyUiScale(void)
 	m_toolbar.SetDpi(effectiveDpi);
 	UpdateNoticeFont();
 	RecalcLayout(0);
-	if (theApp.m_view != NULL) {
+	if (theApp.m_view != NULL && ::IsWindow(theApp.m_view->GetSafeHwnd())) {
 		((CFolderView*)theApp.m_view)->OnDpiChanged(m_dpi);
 	}
 }
@@ -688,8 +693,7 @@ void CMainToolBar::RebuildLayout(void)
 {
 	if (m_font != NULL) { ::DeleteObject(m_font); m_font = NULL; }
 
-	// Keep compact 2-line retro proportions on the toolbar buttons while rendering
-	// sharp TrueType text at every DPI.
+	// Match the compact proportions of the original toolbar at each DPI.
 	const int fontHeight = -SM_ScaleForDpi(9, m_dpi);
 	m_font = ::CreateFontW(fontHeight, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
 		DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
@@ -712,7 +716,7 @@ void CMainToolBar::RebuildLayout(void)
 		::ReleaseDC(NULL, dc);
 	}
 
-	ComputeToolbarLayout(m_specs, textSizes, m_dpi, m_layout, m_preferredWidth, m_preferredHeight);
+	ComputeToolbarLayout(m_specs, textSizes, m_dpi, m_fullLayout, m_preferredWidth, m_preferredHeight);
 }
 
 void CMainToolBar::EnableState(int state, BOOL enabled)
@@ -762,17 +766,28 @@ void CMainToolBar::UpdateButtonsForView(CFolderView *view)
 	SetButtonEnabledIfChanged(9, 1);
 }
 
-void CMainToolBar::Reload(void)
+RECT CMainToolBar::FitToWidth(int width, int noticeWidth)
 {
-	int oldH = m_preferredHeight;
-	RebuildLayout();
-	if (GetParent() != NULL && oldH != m_preferredHeight) {
-		((CFrameWnd*)GetParent())->RecalcLayout(0);
-	}
-	if (::IsWindow(m_hWnd)) {
-		Invalidate(FALSE);
-		UpdateWindow();
-	}
+	// A pressed button can disappear or become the overflow button on resize.
+	if (m_pressedIndex >= 0) OnCancelMode();
+	const size_t previousCount = m_layout.size();
+	const bool hadOverflow = !m_layout.empty() && m_layout.back().kind == ToolbarItemKind::Overflow;
+	RECT notice = FitToolbarLayout(m_fullLayout, m_dpi, width, noticeWidth, m_layout);
+	const bool overflow = !m_layout.empty() && m_layout.back().kind == ToolbarItemKind::Overflow;
+	if (previousCount != m_layout.size() || hadOverflow || overflow) Invalidate(FALSE);
+	return notice;
+}
+
+void CMainToolBar::ShowOverflowMenu(size_t first, CPoint point)
+{
+	CMenu menu;
+	if (!menu.CreatePopupMenu()) return;
+	FillToolbarOverflowMenu(menu.GetSafeHmenu(), m_specs, first, CurLang->toolbar_labels, m_enabled, m_checked);
+	ClientToScreen(&point);
+	UINT command = ::TrackPopupMenuEx(menu.GetSafeHmenu(),
+		TPM_RETURNCMD | TPM_NONOTIFY | TPM_LEFTALIGN | TPM_LEFTBUTTON, point.x, point.y, m_hWnd, NULL);
+	if (command && GetParent())
+		GetParent()->PostMessage(WM_COMMAND, MAKEWPARAM(command, 0), (LPARAM)m_hWnd);
 }
 
 int CMainToolBar::HitTestButton(CPoint point) const
@@ -864,6 +879,12 @@ void CMainToolBar::OnPaint()
 		}
 
 		const int shift = sunken ? t : 0;
+		if (it.kind == ToolbarItemKind::Overflow) {
+			RECT label = it.bounds;
+			::OffsetRect(&label, shift, shift);
+			DrawMultilineToolbarText(memDC.m_hDC, L"\u00bb", label, btnText);
+			continue;
+		}
 
 		HBITMAP strip = enabled ? m_scaledIcons : m_disabledIcons;
 		if (strip != NULL && idx >= 0 && idx < 10) {
@@ -900,7 +921,8 @@ void CMainToolBar::OnLButtonDown(UINT nFlags, CPoint point)
 	int hit = HitTestButton(point);
 	if (hit >= 0) {
 		int iconIdx = m_layout[(size_t)hit].iconIndex;
-		if (iconIdx >= 0 && iconIdx < 10 && m_enabled[iconIdx]) {
+		if (m_layout[(size_t)hit].kind == ToolbarItemKind::Overflow ||
+			(iconIdx >= 0 && iconIdx < 10 && m_enabled[iconIdx])) {
 			m_pressedIndex = hit;
 			m_pressedInside = TRUE;
 			SetCapture();
@@ -934,6 +956,7 @@ void CMainToolBar::OnLButtonUp(UINT nFlags, CPoint point)
 		BOOL fire = (hit == idx);
 		UINT cmdId = m_layout[(size_t)idx].commandId;
 		int iconIdx = m_layout[(size_t)idx].iconIndex;
+		const bool overflow = m_layout[(size_t)idx].kind == ToolbarItemKind::Overflow;
 		RECT invalidRect = m_layout[(size_t)idx].bounds;
 
 		m_pressedIndex = -1;
@@ -943,7 +966,9 @@ void CMainToolBar::OnLButtonUp(UINT nFlags, CPoint point)
 		InvalidateRect(&invalidRect, FALSE);
 		UpdateWindow();
 
-		if (fire && iconIdx >= 0 && iconIdx < 10 && m_enabled[iconIdx] && GetParent() != NULL) {
+		if (fire && overflow) {
+			ShowOverflowMenu((size_t)idx, CPoint(invalidRect.left, invalidRect.bottom));
+		} else if (fire && iconIdx >= 0 && iconIdx < 10 && m_enabled[iconIdx] && GetParent() != NULL) {
 			GetParent()->PostMessage(WM_COMMAND, MAKEWPARAM(cmdId, 0), (LPARAM)m_hWnd);
 		}
 		return;

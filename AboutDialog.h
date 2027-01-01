@@ -6,7 +6,9 @@ public:
 	CAboutDialog(CWnd* pParent = NULL);
 
 protected:
-	void OpenUrl(LPCWSTR url, LPCSTR urlText);
+	void OpenUrl(LPCWSTR url);
+	virtual BOOL LaunchBrowser(LPCWSTR url);
+	virtual void ShowOpenError(const CString& message);
 
 	//{{AFX_MSG(CAboutDialog)
 	virtual BOOL OnInitDialog();

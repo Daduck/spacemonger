@@ -1,11 +1,16 @@
 # Live Progressive Treemap Rendering During Scan - Design Specification
 
-> **Implementation status (2026-12-13)**
+> **Implementation status (2027-01-01)**
 >
-> Workers propagate size changes in batches. The UI skips unchanged scans
-> and refreshes at most once every 250 ms. Layout holds the tree mutex.
-> Snapshots own their names and clear source pointers. The scanning
-> placeholder was removed. Canceling a rescan restores the previous result.
+> The current [scan loop](../../../FolderTree.cpp) updates dialog progress
+> at most every 50 ms and checks for treemap changes at most every 250 ms.
+> The root worker queries volume capacity. The view tracks entry count,
+> scanned bytes and free space. Workers propagate size changes in batches.
+> Layout holds the tree mutex
+> while it computes rectangles and copies names. The original 100 ms target
+> and scanning placeholder below are historical. The effect on throughput
+> depends on the workload. Cancelling a rescan keeps the previous tree and
+> restores the previous zoom and any selection still visible.
 > See the [benchmark](../../LIVE_SCAN_BENCHMARK.md) for measurements.
 > The original record follows for historical context.
 

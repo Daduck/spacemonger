@@ -36,15 +36,14 @@ void CSettingsDialog::OnCancel(void)
 
 void CSettingsDialog::OnOK(void)
 {
-	CComboBox *density = (CComboBox *)GetDlgItem(IDC_DENSITY);
-	if (density != NULL)
-		theApp.m_settings.density = density->GetCurSel()-3;
-	CComboBox *file_color = (CComboBox *)GetDlgItem(IDC_FILE_COLOR);
-	if (file_color != NULL)
-		theApp.m_settings.file_color = file_color->GetCurSel();
-	CComboBox *folder_color = (CComboBox *)GetDlgItem(IDC_FOLDER_COLOR);
-	if (folder_color != NULL)
-		theApp.m_settings.folder_color = folder_color->GetCurSel();
+	auto selection = [this](int id, int count, int fallback) {
+		const int index = (int)SendDlgItemMessage(id, CB_GETCURSEL);
+		return index >= 0 && index < count ? index : fallback;
+	};
+	auto& settings = theApp.m_settings;
+	settings.density = selection(IDC_DENSITY, CCurrentSettings::DensityCount, settings.density + 3) - 3;
+	settings.file_color = selection(IDC_FILE_COLOR, CCurrentSettings::ColorCount, settings.file_color);
+	settings.folder_color = selection(IDC_FOLDER_COLOR, CCurrentSettings::ColorCount, settings.folder_color);
 	CButton *auto_rescan = (CButton *)GetDlgItem(IDC_AUTO_RESCAN);
 	if (auto_rescan != NULL)
 		theApp.m_settings.auto_rescan = auto_rescan->GetCheck();
@@ -107,6 +106,7 @@ void CSettingsDialog::OnOK(void)
 		theApp.m_settings.infotip_delay = _wtoi(string);
 	}
 
+	settings.NormalizeDisplayOptions();
 	CDialog::OnOK();
 }
 
@@ -236,17 +236,17 @@ void CSettingsDialog::UpdateDialogForNewLanguage(BOOL preserve)
 	}
 
 	if (density != NULL) {
-		for (i = 0; i < 6; i++)
+		for (i = 0; i < CCurrentSettings::DensityCount; i++)
 			density->AddString(CurLang->densitynames[i]);
 		density->SetCurSel(preserve ? densityIndex : theApp.m_settings.density+3);
 	}
 	if (file_color != NULL) {
-		for (i = 0; i < 12; i++)
+		for (i = 0; i < CCurrentSettings::ColorCount; i++)
 			file_color->AddString(CurLang->colornames[i]);
 		file_color->SetCurSel(preserve ? fileIndex : theApp.m_settings.file_color);
 	}
 	if (folder_color != NULL) {
-		for (i = 0; i < 12; i++)
+		for (i = 0; i < CCurrentSettings::ColorCount; i++)
 			folder_color->AddString(CurLang->colornames[i]);
 		folder_color->SetCurSel(preserve ? folderIndex : theApp.m_settings.folder_color);
 	}
@@ -302,12 +302,14 @@ void CSettingsDialog::UpdateDialogForNewLanguage(BOOL preserve)
 	if (tipdelay != NULL) {
 		CString string;
 		string.Format(L"%u", theApp.m_settings.nametip_delay);
+		tipdelay->SetLimitText(5);
 		tipdelay->SetWindowText(string);
 	}
 	tipdelay = (CEdit *)GetDlgItem(IDC_INFOTIP_DELAY);
 	if (tipdelay != NULL) {
 		CString string;
 		string.Format(L"%u", theApp.m_settings.infotip_delay);
+		tipdelay->SetLimitText(5);
 		tipdelay->SetWindowText(string);
 	}
 	EnableNameTipButtons(theApp.m_settings.show_name_tips);

@@ -13,6 +13,8 @@
 #include "PathUtil.h"
 #include "DpiUtil.h"
 #include <shobjidl.h>
+#include <ctype.h>
+#include <algorithm>
 
 /////////////////////////////////////////////////////////////////////////////
 // The primary CSpaceMonger object
@@ -56,7 +58,7 @@ BOOL CSpaceMonger::InitInstance()
 	INITCOMMONCONTROLSEX icex;
 	icex.dwSize = sizeof(INITCOMMONCONTROLSEX);
 	icex.dwICC = ICC_WIN95_CLASSES | ICC_PROGRESS_CLASS | ICC_LISTVIEW_CLASSES;
-	InitCommonControlsEx(&icex);
+	if (!InitCommonControlsEx(&icex)) return FALSE;
 
 	int i;
 
@@ -80,16 +82,20 @@ BOOL CSpaceMonger::InitInstance()
 
 	// Create the main window
 	m_mainframe = new CMainFrame;
-	m_mainframe->CFrameWnd::Create(NULL, L"SpaceMonger", WS_OVERLAPPEDWINDOW, rect);
+	if (!m_mainframe->CFrameWnd::Create(NULL, L"SpaceMonger", WS_OVERLAPPEDWINDOW, rect)) {
+		// MFC deletes the frame in PostNcDestroy, including failed creation.
+		m_mainframe = nullptr;
+		return FALSE;
+	}
 	m_pMainWnd = m_mainframe;
 
 	// Create the one and only document
 	m_document = new CFolderTree;
-	m_document->Create();
+	if (!m_document->Create()) return FALSE;
 
 	// Create the main document view
 	m_view = new CFolderView;
-	m_view->Create(m_mainframe, 1);
+	if (!m_view->Create(m_mainframe, 1)) return FALSE;
 	m_view->SetDocument(m_document);
 	m_view->SetFocus();
 
@@ -112,11 +118,13 @@ BOOL CSpaceMonger::InitInstance()
 
 int CSpaceMonger::ExitInstance()
 {
-	m_settings.Save();
+	if (m_view && m_view->GetDocument()) m_settings.Save();
 
 	// m_pMainWnd is auto-deleted by the framework
 	delete m_view;
 	delete m_document;
+	for (auto bitmap : m_scan_animation)
+		if (bitmap) ::DeleteObject(bitmap);
 
 	return(0);
 }
@@ -145,13 +153,17 @@ void CSpaceMonger::OnFileRefresh(void)
 void CSpaceMonger::ScanDrive(const CString& path)
 {
 	CFolderTree *ft = (CFolderTree *)m_document;
+	auto view = static_cast<CFolderView*>(m_view);
+	const auto previous = view->CaptureViewState();
 	m_mainframe->EnableWindow(0);
 	m_view->SetDocument(NULL);
 	m_view->UpdateWindow();
 
-	((CFolderView *)m_view)->zoomlevel = 0;
-	ft->LoadTree(path, 1, m_mainframe);
-	m_view->SetDocument(m_document);
+	// LoadTree preserves the previous model only on failure or cancellation.
+	if (ft->LoadTree(path, 1, m_mainframe))
+		view->SetDocument(ft);
+	else
+		view->RestoreViewState(ft, previous);
 	m_mainframe->EnableWindow(1);
 }
 
@@ -292,8 +304,7 @@ void CSpaceMonger::OnSettings(void)
 	CSettingsDialog settingsdialog;
 	if (settingsdialog.DoModal() == IDOK) {
 		m_settings.Save();
-		((CMainFrame *)m_mainframe)->ApplyUiScale();
-		((CMainFrame *)m_mainframe)->m_toolbar.Reload();
+		((CMainFrame *)m_mainframe)->ReloadLanguage();
 		if (m_view != NULL && m_document != NULL) {
 			m_view->OnUpdate(m_document);
 			((CFolderView *)m_view)->UpdateTitleBar();
@@ -450,11 +461,7 @@ void CCurrentSettings::Load(void)
 
 	ui_scale = SM_NormalizeUiScale(ui_scale);
 
-	if (density < -3) density = -3;
-	if (density > 3) density = 3;
-
-	if (file_color < 0 || file_color > 12) file_color = 0;
-	if (folder_color < 0 || folder_color > 12) folder_color = 0;
+	NormalizeDisplayOptions();
 
 	auto_rescan = !!auto_rescan;
 	animated_zoom = !!animated_zoom;
@@ -464,13 +471,9 @@ void CCurrentSettings::Load(void)
 	rollover_box = !!rollover_box;
 
 	show_name_tips = !!show_name_tips;
-	if (nametip_delay < 0) nametip_delay = 0;
-	if (nametip_delay > 99999) nametip_delay = 99999;
 
 	show_info_tips = !!show_info_tips;
 	infotip_flags &= TIP_PATH|TIP_NAME|TIP_ICON|TIP_DATE|TIP_SIZE|TIP_ATTRIB;
-	if (infotip_delay < 0) infotip_delay = 0;
-	if (infotip_delay > 99999) infotip_delay = 99999;
 
 	if (bias < -20) bias = -20;
 	if (bias > 20) bias = 20;
@@ -485,10 +488,24 @@ void CCurrentSettings::Load(void)
 		&& showcmd != SW_SHOWNORMAL)
 		showcmd = SW_SHOWNORMAL;
 
+	SelectLanguage();
+}
+
+void CCurrentSettings::NormalizeDisplayOptions()
+{
+	density = (std::clamp)(density, -3, 3);
+	file_color = ValidColor(file_color);
+	folder_color = ValidColor(folder_color);
+	nametip_delay = (std::clamp)(nametip_delay, 0, 99999);
+	infotip_delay = (std::clamp)(infotip_delay, 0, 99999);
+}
+
+void CCurrentSettings::SelectLanguage()
+{
 	// Find the language in the list of languages.  If it's not found,
 	// try US English.
-	lang[0] = tolower(lang[0]);
-	lang[1] = tolower(lang[1]);
+	lang[0] = static_cast<char>(tolower(static_cast<unsigned char>(lang[0])));
+	lang[1] = static_cast<char>(tolower(static_cast<unsigned char>(lang[1])));
 	lang[2] = '\0';
 	lang[3] = '\0';
 	int i;

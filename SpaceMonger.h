@@ -19,6 +19,12 @@ enum {
 };
 
 struct CCurrentSettings {
+	static constexpr int ColorCount = 12;
+	static constexpr int DensityCount = 7;
+	static int ValidColor(int value) { return value >= 0 && value < ColorCount ? value : 0; }
+	void NormalizeDisplayOptions();
+	void SelectLanguage();
+
 	int density;			// Density of filenames
 	int file_color;			// Displayed color of files
 	int folder_color;		// Displayed color of folders

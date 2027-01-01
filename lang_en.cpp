@@ -15,9 +15,11 @@ Lang *CurLang = &LangUs;
 /////////////////////////////////////////////////////////////////////////////
 
 static const wchar_t *densitynames[] = {
-	L"Too Few Files", L"Very Few Files", L"Normal", L"Lots of Files",
+	L"Too Few Files", L"Very Few Files", L"Few Files", L"Normal", L"Lots of Files",
 	L"Very Many Files", L"Too Many Files",
 };
+
+static_assert(_countof(densitynames) == CCurrentSettings::DensityCount);
 
 static const wchar_t *uscolornames[] = {
 	L"Rainbow", L"Windows Colors", L"White", L"Light Gray", L"Dark Gray",

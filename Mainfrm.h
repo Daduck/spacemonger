@@ -38,13 +38,14 @@ public:
 	virtual void EnableState(int state, BOOL enabled);
 	void UpdateButtonsForView(class CFolderView *view);
 
-	void Reload(void);
+	RECT FitToWidth(int width, int noticeWidth);
 	void SetDpi(UINT dpi);
 	int GetPreferredHeight(void) const { return m_preferredHeight; }
 	int GetPreferredWidth(void) const { return m_preferredWidth; }
 
 protected:
 	void RebuildLayout(void);
+	void ShowOverflowMenu(size_t first, CPoint point);
 	void RebuildScaledIcons(void);
 	void DestroyGdiResources(void);
 	void SetButtonEnabledIfChanged(int iconIndex, BOOL enable);
@@ -73,6 +74,7 @@ protected:
 	HBITMAP m_disabledIcons;
 	HBRUSH m_checkedBrush;
 	std::vector<ToolbarItemSpec> m_specs;
+	std::vector<ToolbarItemLayout> m_fullLayout;
 	std::vector<ToolbarItemLayout> m_layout;
 	BOOL m_enabled[10];
 	BOOL m_checked[10];
@@ -89,12 +91,14 @@ public:
 
 	virtual void RecalcLayout(BOOL bNotify);
 	void ApplyUiScale(void);
+	void ReloadLanguage(void);
 	void SetScanNotice(ui64 skippedDirectories, DWORD firstError,
 		const std::vector<std::wstring>& paths);
 	void ClearScanNotice(void);
 
 protected:
 	void UpdateNoticeFont(void);
+	void UpdateNoticeText(void);
 
 	//{{AFX_MSG(CMainFrame)
 	afx_msg int OnCreate(LPCREATESTRUCT lpCreateStruct);
